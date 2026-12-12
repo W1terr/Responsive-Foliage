@@ -1,0 +1,76 @@
+#pragma once
+
+// Data/SKSE/Plugins/ResponsiveFoliage_User.json: the menu's settings. The mod doesn't ship this file (defaults are in
+// the code), so under Mod Organizer 2 it lands in overwrite.
+namespace Settings
+{
+	// what kind of plant a base object is, told from its form type, model path words and size (no list of models)
+	enum Kind : std::size_t
+	{
+		kBushes,   // shrubs, bushes, thickets, juniper
+		kTrees,    // saplings and small trees
+		kPlants,   // ferns, flowers, reeds and other small plants
+		kHarvest,  // plants you can pick (alchemy plants, crops)
+		kOther,    // other flora the game files call trees
+		kKinds
+	};
+
+	inline constexpr std::array<const char*, kKinds> kKindNames{ "Bushes and shrubs", "Young trees", "Ferns and small plants",
+		"Harvestable plants", "Other flora" };
+
+	struct KindSettings
+	{
+		bool  enabled{ true };
+		float strength{ 0.5f };  // times the kind's lean
+
+		bool operator==(const KindSettings&) const = default;
+	};
+
+	struct Values
+	{
+		bool enabled{ true };
+
+		std::array<KindSettings, kKinds> kinds{};
+
+		float parting{ 1.0f };        // branch parting: how far branches are pushed aside around a body (0: off)
+		float partingWidth{ 1.0f };   // size of the parted area around a body
+		int   maxBranchPlants{ 16 };  // plants parted at once (each gets its own vertex buffer while touched)
+		float particles{ 1.0f };      // bits of leaves/petals knocked off while walking through (0: off)
+		float particleLife{ 3.0f };   // seconds a bit lives
+		float particleSize{ 0.7f };   // times the leaf or petal it was copied from
+		float snow{ 1.0f };           // snow shaken off snowy branches walking through them (0: off)
+		float leafSounds{ 0.35f };    // leaf rustle walking through any plant (0: off)
+		float branchSounds{ 0.7f };   // branch cracks walking through bushes and trees (0: off)
+		float reach{ 1.0f };          // detection area around a plant, times its size
+		float movement{ 1.0f };       // how much the walking direction turns the lean (0: only away from the body)
+
+		bool  horse{ true };       // the horse you ride
+		bool  npcs{ true };        // people
+		bool  creatures{ true };   // animals and monsters
+		int   maxActors{ 8 };      // nearest NPCs and creatures
+		float actorRange{ 2000.0f };
+		bool  deadBodies{ true };  // bodies lying in plants keep them pressed down
+
+		bool  swings{ true };        // weapon swings near plants shake their branches a little
+		bool  shouts{ true };        // shouts too, farther
+		float gustStrength{ 2.0f };  // how much swings and shouts move the branches
+
+		float maxTreeHeight{ 1000.0f };  // taller trees never bend
+		bool  bigTrees{ true };          // taller trees still part their low branches (no lean)
+		float maxWidth{ 450.0f };        // wider bushes and plants never bend
+
+		bool debugLog{ false };
+
+		std::string language{ "auto" };  // Lang ids, "auto" = the game's
+
+		bool operator==(const Values&) const = default;
+	};
+
+	void        Load();
+	void        Save();  // only writes when something changed
+	Values&     Get();   // lock first
+	std::mutex& Lock();
+	Values      Copy();
+	std::uint32_t Revision();  // changes with every save
+	std::filesystem::path Path();
+}

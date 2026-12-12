@@ -1,0 +1,73 @@
+#pragma once
+
+// Branch parting: the vertices of a plant's meshes are pushed away from the bodies in it, so branches part around you
+// in several directions at once (a bush splits around your legs) instead of the whole plant leaning one way.
+//
+// Plant meshes share one vertex buffer between every copy of the model, so a touched plant gets its own: the engine
+// keeps a CPU copy of each mesh's vertices (BSGraphics::TriShape::rawVertexData); we move the positions in a private
+// copy, upload it as a new vertex buffer (ID3D11Device::CreateBuffer, safe from any thread) and point only this plant's
+// geometry at a private TriShape that uses it. When the plant stands still again the geometry gets its shared TriShape
+// back. Retired buffers are released a few frames later, after the GPU and render jobs are done with them.
+//
+// Each branch bends as a whole from where it grows out (a bark branch from the trunk, an arm of a fern from its middle),
+// and the leaves on a branch move with it, so nothing looks broken. Animated (skinned) plants are drawn by a copy that
+// follows their wind bones on the CPU, so they keep swaying and the swap can't be seen.
+namespace Branches
+{
+	// one body touching the plant, in world space
+	struct Contact
+	{
+		RE::NiPoint3 feet;            // bottom of the body (its middle)
+		float        radius{ 20.0f };
+		RE::NiPoint2 axis{ 0.0f, 1.0f };  // long bodies (horses, wolves): a capsule along this (unit, world) ...
+		float        half{ 0.0f };        // ... reaching this far either way from feet; 0 = round
+		float        height{ 128.0f };
+		RE::NiPoint2 drag;            // walking direction x how much it drags branches along (0..1)
+		RE::NiPoint2 vel;             // world velocity (knocks bits off)
+		float        amount{ 0.0f };  // 1 = pushed fully aside, springs back through 0 (negative = swinging past)
+
+		// a gust (a weapon swing or a shout nearby) instead of a body: every branch between feet.z and feet.z + height
+		// tilts toward drag (unit) by amount radians, whatever its length (a small, even sway)
+		bool  gust{ false };
+		float burst{ 0.0f };  // bits to knock off right now (gusts)
+	};
+
+	class Plant;
+	struct PlantDeleter
+	{
+		void operator()(Plant* a_plant) const;  // gives the meshes their shared data back first
+	};
+	using PlantPtr = std::unique_ptr<Plant, PlantDeleter>;
+
+	// the meshes of a plant's 3D that can be deformed (plain triangle shapes, not skinned, with a CPU vertex copy);
+	// nullptr if none. a_rootRest = the root's world transform without any lean of ours.
+	// a_bits: small pieces may fall off
+	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits);
+
+	// falling bits: the plant's own small pieces (leaves, petals) knocked off by someone walking through: they fly,
+	// drift on the wind, land and shrink away after a few seconds, then grow back in their place on the plant
+	struct BitTuning
+	{
+		float amount{ 1.0f };  // 0: none
+		float life{ 3.0f };    // seconds
+		float size{ 0.7f };    // times the piece
+	};
+
+	// pushes the vertices away from the contacts and moves the bits; a_width = size of the parted area around a body
+	void Deform(Plant& a_plant, std::span<const Contact> a_contacts, float a_strength, float a_width, const BitTuning& a_bits, float a_dt);
+
+	bool Busy(const Plant& a_plant);  // bits still in the air: keep the plant's copy
+
+	// a random point (world) on the plant's foliage (bark left out) close to a_contact's body, between its knees and the
+	// top of its head, where it is drawn now; false if none was found
+	bool BranchPoint(const Plant& a_plant, const Contact& a_contact, float a_width, RE::NiPoint3& a_out);
+
+	// true if a leaf or branch of the plant (its unbent shape) is inside a_contact's body itself, between its knees and
+	// its head, not just in the parted area around it; a_out = one such point where it is drawn now (world)
+	bool Touches(const Plant& a_plant, const Contact& a_contact, RE::NiPoint3& a_out);
+
+	void Tick();  // once per frame: frees retired buffers
+
+	int  Attached();          // plants with their own vertex buffers now
+	bool CpuCopiesMissing();  // a mesh had no CPU vertex copy (parting can't work on it)
+}

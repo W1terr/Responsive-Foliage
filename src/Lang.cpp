@@ -1,0 +1,96 @@
+#include "Lang.h"
+
+#include <nlohmann/json.hpp>
+
+namespace Lang
+{
+	namespace
+	{
+		constexpr auto kFolder = "Data/SKSE/Plugins/ResponsiveFoliage/lang";
+
+		constexpr Language kLanguages[]{
+			{ "english", "English", nullptr },
+			{ "french", "Fran\xC3\xA7" "ais", nullptr },
+			{ "german", "Deutsch", nullptr },
+			{ "italian", "Italiano", nullptr },
+			{ "spanish", "Espa\xC3\xB1ol", nullptr },
+			{ "polish", "Polski", "Polish" },
+			{ "russian", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (Russian)", "Cyrillic" },
+			{ "japanese", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E (Japanese)", "Japanese" },
+			{ "chinese", "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87 (Traditional Chinese)", "Chinese" },
+			{ "chinese_simplified", "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87 (Simplified Chinese)", "Chinese" },
+			{ "ukrainian", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0 (Ukrainian)", "Cyrillic" },
+			{ "portuguese_brazil", "Portugu\xC3\xAAs (Brasil)", nullptr },
+			{ "korean", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 (Korean)", "Korean" },
+			{ "turkish", "T\xC3\xBCrk\xC3\xA7" "e (Turkish)", "Turkish" },
+		};
+
+		struct StringHash
+		{
+			using is_transparent = void;
+			std::size_t operator()(std::string_view a_str) const { return std::hash<std::string_view>{}(a_str); }
+		};
+
+		const Language*                                                           current{ &kLanguages[0] };
+		std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> table;
+
+		std::string GameLanguage()
+		{
+			auto* const setting = RE::GetINISetting("sLanguage:General");
+			std::string language = setting && setting->GetType() == RE::Setting::Type::kString && setting->GetString() ? setting->GetString() : "english";
+			std::ranges::transform(language, language.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return language;
+		}
+
+		void LoadTable(const Language& a_language)
+		{
+			table.clear();
+			if (&a_language == &kLanguages[0]) {
+				return;
+			}
+			const auto    path = std::filesystem::path{ kFolder } / std::format("{}.json", a_language.id);
+			std::ifstream file(path);
+			if (!file) {
+				logs::error("Missing {}, the texts stay in English", path.string());
+				return;
+			}
+			try {
+				const auto j = nlohmann::json::parse(file, nullptr, true, true);
+				for (const auto& [english, text] : j.items()) {
+					if (text.is_string() && !text.get_ref<const std::string&>().empty()) {
+						table.emplace(english, text.get<std::string>());
+					}
+				}
+				logs::info("Loaded {} texts from {}", table.size(), path.string());
+			} catch (const std::exception& e) {
+				logs::error("Failed to read {}: {}", path.string(), e.what());
+				table.clear();
+			}
+		}
+	}
+
+	std::span<const Language> All() { return kLanguages; }
+
+	const Language& Current() { return *current; }
+
+	void Set(std::string_view a_id)
+	{
+		const std::string id = a_id == "auto" ? GameLanguage() : std::string(a_id);
+		const auto        it = std::ranges::find_if(kLanguages, [&](const Language& a_language) { return id == a_language.id; });
+		const auto*       language = it != std::end(kLanguages) ? &*it : &kLanguages[0];
+		if (language != current || (table.empty() && language != &kLanguages[0])) {
+			current = language;
+			LoadTable(*current);
+		}
+	}
+
+	const char* T(const char* a_english)
+	{
+		if (!table.empty()) {
+			if (const auto it = table.find(std::string_view(a_english)); it != table.end()) {
+				return it->second.c_str();
+			}
+		}
+		return a_english;
+	}
+}
