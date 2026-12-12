@@ -3,7 +3,7 @@ includes("lib/commonlibsse-ng")
 
 -- set project constants
 set_project("ResponsiveFoliage")
-set_version("1.0.0")
+set_version("1.0.1")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -15,7 +15,7 @@ add_requires("nlohmann_json")
 
 -- define targets
 target("ResponsiveFoliage")
-    set_version("1.0.0")
+    set_version("1.0.1")
     add_rules("commonlibsse-ng.plugin", {
         name = "ResponsiveFoliage",
         author = "W1ter",

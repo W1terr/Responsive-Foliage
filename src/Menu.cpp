@@ -264,7 +264,7 @@ namespace Menu
 			if (Section("Limits", false)) {
 				if (BeginGrid("limits")) {
 					Slider("Tallest tree", &s.maxTreeHeight, 200.0f, 3000.0f, "%.0f", "Trees taller than this (in game units, a person is about 128) don't lean.");
-					Slider("Widest plant", &s.maxWidth, 100.0f, 1000.0f, "%.0f", "Bushes and plants wider than this never move.");
+					Slider("Widest plant", &s.maxWidth, 100.0f, 1000.0f, "%.0f", "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).");
 					Box("Big trees part low branches", &s.bigTrees, "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).");
 					EndTable();
 				}

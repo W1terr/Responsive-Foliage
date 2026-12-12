@@ -57,7 +57,7 @@ namespace Settings
 
 		float maxTreeHeight{ 1000.0f };  // taller trees never bend
 		bool  bigTrees{ true };          // taller trees still part their low branches (no lean)
-		float maxWidth{ 450.0f };        // wider bushes and plants never bend
+		float maxWidth{ 450.0f };        // wider bushes and plants don't lean, only part branches
 
 		bool debugLog{ false };
 

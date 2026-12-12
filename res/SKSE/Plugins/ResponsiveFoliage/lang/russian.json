@@ -73,7 +73,7 @@
   "Tallest tree": "Самое высокое дерево",
   "Trees taller than this (in game units, a person is about 128) don't lean.": "Деревья выше этого (в игровых единицах, человек — около 128) не наклоняются.",
   "Widest plant": "Самое широкое растение",
-  "Bushes and plants wider than this never move.": "Кусты и растения шире этого никогда не двигаются.",
+  "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Кусты и растения шире этого не наклоняются, а только раздвигают ветки, сквозь которые вы идёте (нужно «Раздвигание веток»).",
   "Big trees part low branches": "Большие деревья раздвигают нижние ветки",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Деревья выше предела всё равно раздвигают ветки, сквозь которые вы идёте, не наклоняясь (нужно «Раздвигание веток»).",
   "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Каждый проверенный объект и чем он был признан, а также первые согнутые растения — в Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."

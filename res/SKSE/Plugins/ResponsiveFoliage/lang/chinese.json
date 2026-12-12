@@ -73,7 +73,7 @@
   "Tallest tree": "最高樹木",
   "Trees taller than this (in game units, a person is about 128) don't lean.": "高於此值的樹木(遊戲單位,一個人約 128)不會傾斜。",
   "Widest plant": "最寬植物",
-  "Bushes and plants wider than this never move.": "寬於此值的灌木和植物永遠不會動。",
+  "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "寬於此值的灌木和植物不會傾斜,只會撥開你穿過的枝葉(需要「撥開枝葉」)。",
   "Big trees part low branches": "大樹撥開低處枝葉",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "超過上限的樹木仍會移動你穿過的枝葉,但不會傾斜(需要「撥開枝葉」)。",
   "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "每個檢查過的物件及其判定結果,以及最先彎曲的植物,記錄在 Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log。"

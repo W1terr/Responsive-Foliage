@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- Fixed: wide bushes like TreePineShrub02 didn't move at all. Bushes and plants wider than Widest plant now part their branches around you (without leaning)
+- Widest plant tooltip updated in all languages
+
 ## 1.0
 
 First release.

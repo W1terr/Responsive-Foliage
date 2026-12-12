@@ -63,7 +63,7 @@ namespace Flora
 			float               fullRadius{ 0.0f };  // half the plant's width: its branches reach this far
 			float               height{ 0.0f };
 			Kind                kind{ Settings::kOther };
-			bool                big{ false };  // a tree over the height limit: branches only, no lean
+			bool                big{ false };  // a tree over the height limit or a plant over the width limit: branches only, no lean
 			bool                snowy{ false };
 			bool                grass{ false };
 		};
@@ -577,8 +577,12 @@ namespace Flora
 			const float scale = a_ref->GetScale();
 			const float width = std::max(info.max.x - info.min.x, info.max.y - info.min.y) * scale;
 			const float height = (info.max.z - info.min.z) * scale;
-			const bool  big = info.kind == Settings::kTrees && height > tuning.maxTreeHeight;
-			if (big ? !tuning.bigTrees || tuning.parting <= 0.0f : info.kind != Settings::kTrees && width > tuning.maxWidth) {
+			// trees over the height limit and bushes or plants over the width limit (vanilla TreePineShrub02 is 606
+			// wide) don't lean: they only part the branches walked through
+			const bool  tall = info.kind == Settings::kTrees && height > tuning.maxTreeHeight;
+			const bool  wide = info.kind != Settings::kTrees && width > tuning.maxWidth;
+			const bool  big = tall || wide;
+			if ((tall && !tuning.bigTrees) || (big && tuning.parting <= 0.0f)) {
 				return false;
 			}
 			a_c.handle = a_ref->GetHandle();
