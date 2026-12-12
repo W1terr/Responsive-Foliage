@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+- Unique and quest trees are left alone: the Gildergreen in Whiterun (and its sapling), the Eldergleam, the Ancestor Glade trees, and any tree placed persistent or held by a quest
+- Fixed: plants from mods whose records have no object bounds (like Grumbledook's sword fern variants) didn't react. Their size is now measured from the model
+- Detailed log now lists every plant right next to you once, with whether it moves and, if not, why
+
 ## 1.0.1
 
 - Fixed: wide bushes like TreePineShrub02 didn't move at all. Bushes and plants wider than Widest plant now part their branches around you (without leaning)

@@ -68,6 +68,10 @@ namespace Branches
 
 	void Tick();  // once per frame: frees retired buffers
 
+	// the box around a plant's loaded 3D, in its root's space (unscaled), from the real vertices where possible; for
+	// records saved without object bounds (OBND 0 0 0). false if it has nothing to measure
+	bool ModelBox(RE::NiAVObject* a_root, RE::NiPoint3& a_min, RE::NiPoint3& a_max);
+
 	int  Attached();          // plants with their own vertex buffers now
 	bool CpuCopiesMissing();  // a mesh had no CPU vertex copy (parting can't work on it)
 }

@@ -2812,4 +2812,70 @@ namespace Branches
 
 	int  Attached() { return attached.load(); }
 	bool CpuCopiesMissing() { return cpuMissing.load(); }
+
+	bool ModelBox(RE::NiAVObject* a_root, RE::NiPoint3& a_min, RE::NiPoint3& a_max)
+	{
+		if (!a_root) {
+			return false;
+		}
+		RE::NiPoint3 lo{ FLT_MAX, FLT_MAX, FLT_MAX };
+		RE::NiPoint3 hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+		auto add = [&](const RE::NiPoint3& a_p) {
+			lo = { std::min(lo.x, a_p.x), std::min(lo.y, a_p.y), std::min(lo.z, a_p.z) };
+			hi = { std::max(hi.x, a_p.x), std::max(hi.y, a_p.y), std::max(hi.z, a_p.z) };
+		};
+		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) {
+			RE::NiTransform local;
+			if (a_geometry->GetFlags().any(RE::NiAVObject::Flag::kHidden) || FarLevel(a_geometry, a_root) || !UnderRoot(a_geometry, a_root, local)) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			// the real vertices where the layout is understood (plain triangle shapes)
+			if (a_geometry->GetType() == RE::BSGeometry::Type::kTriShape) {
+				auto&       runtime = a_geometry->GetGeometryRuntimeData();
+				auto* const tri = runtime.rendererData;
+				const auto  count = static_cast<RE::BSTriShape*>(a_geometry)->GetTrishapeRuntimeData().vertexCount;
+				if (!runtime.skinInstance && tri && tri->rawVertexData && tri->vertexBuffer && !tri->vertexDesc.HasFlag(Vertex::VF_SKINNED) && count > 0 &&
+					count <= kMaxVertices) {
+					D3D11_BUFFER_DESC desc{};
+					D3D(tri->vertexBuffer)->GetDesc(&desc);
+					// the same index list Attach offers: the decoded mesh is cached and shared with the parting
+					std::vector<std::vector<std::uint16_t>> indices;
+					if (tri->indexBuffer && tri->rawIndexData) {
+						D3D11_BUFFER_DESC indexDesc{};
+						D3D(tri->indexBuffer)->GetDesc(&indexDesc);
+						const std::uint32_t indexCount =
+							std::min<std::uint32_t>(static_cast<RE::BSTriShape*>(a_geometry)->GetTrishapeRuntimeData().triangleCount * 3u, indexDesc.ByteWidth / 2u);
+						if (indexCount >= 3) {
+							indices.emplace_back(tri->rawIndexData, tri->rawIndexData + indexCount);
+							if (std::ranges::any_of(indices[0], [&](std::uint16_t a_i) { return a_i >= count; })) {
+								indices.clear();
+							}
+						}
+					}
+					if (const auto data = DataOf(a_geometry, tri->rawVertexData, tri->vertexDesc, count, desc.ByteWidth, indices, &a_geometry->GetModelData().modelBound,
+							Woody(a_geometry))) {
+						for (const auto& p : data->pos) {
+							add(local.translate + local.rotate * (p * local.scale));
+						}
+						return RE::BSVisit::BSVisitControl::kContinue;
+					}
+				}
+			}
+			// else its bounding sphere
+			const auto& bound = a_geometry->GetModelData().modelBound;
+			if (bound.radius > 0.0f) {
+				const auto  c = local.translate + local.rotate * (bound.center * local.scale);
+				const float r = bound.radius * local.scale;
+				add(c - RE::NiPoint3{ r, r, r });
+				add(c + RE::NiPoint3{ r, r, r });
+			}
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+		if (lo.x > hi.x) {
+			return false;
+		}
+		a_min = lo;
+		a_max = hi;
+		return true;
+	}
 }

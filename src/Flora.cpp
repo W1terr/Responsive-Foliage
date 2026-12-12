@@ -52,6 +52,7 @@ namespace Flora
 			Kind         kind{ Settings::kOther };
 			RE::NiPoint3 min;
 			RE::NiPoint3 max;
+			std::string  why;  // the classification, for the log
 		};
 
 		struct Candidate
@@ -142,6 +143,7 @@ namespace Flora
 		bool             wasEnabled{ true };
 
 		std::unordered_map<const RE::TESBoundObject*, BaseInfo> bases;
+		std::unordered_set<RE::FormID>                          nearLogged;  // detailed log: references next to you already listed
 		std::vector<Candidate>                                  nearList;
 		std::vector<Mover>                                      movers;
 		std::vector<Mover>                                      previous;  // movers before the last gather (kept state)
@@ -181,6 +183,9 @@ namespace Flora
 		constexpr std::initializer_list<std::string_view> kPlantWords{ "fern", "flower", "plant", "grass", "weed", "reed", "clover",
 			"cattail", "lavender", "thistle", "nettle", "herb", "kelp", "cotton", "wheat", "ivy", "bracken", "sedge", "lily", "vine",
 			"bloom", "blossom", "leek", "deathbell", "tundra" };
+		// one-of-a-kind and quest trees: the Gildergreen (and the Eldergleam, the same model), its sapling, the Ancestor
+		// Glade trees; they stay as their quests and scenes made them
+		constexpr std::initializer_list<std::string_view> kUnique{ "wrtemple", "gildergreen", "eldergleam", "ancestorglade", "ancestorsglade" };
 		// folders modded flora tends to live in, for TREE objects no word above names
 		constexpr std::initializer_list<std::string_view> kFloraFolders{ "landscape\\", "veget", "flora", "foliage", "plants\\", "trees\\" };
 
@@ -209,7 +214,9 @@ namespace Flora
 			}
 		}
 
-		BaseInfo Classify(RE::TESBoundObject* a_base, std::string& a_why)
+		// a_ref: a loaded reference of a_base, measured when the record has no object bounds; a_retry: decide again
+		// later (no bounds and nothing loaded to measure yet)
+		BaseInfo Classify(RE::TESBoundObject* a_base, RE::TESObjectREFR* a_ref, std::string& a_why, bool& a_retry)
 		{
 			BaseInfo   info;
 			const auto type = a_base->GetFormType();
@@ -221,6 +228,15 @@ namespace Flora
 			const auto& bound = a_base->boundData;
 			info.min = { static_cast<float>(bound.boundMin.x), static_cast<float>(bound.boundMin.y), static_cast<float>(bound.boundMin.z) };
 			info.max = { static_cast<float>(bound.boundMax.x), static_cast<float>(bound.boundMax.y), static_cast<float>(bound.boundMax.z) };
+			// records made without object bounds (OBND 0 0 0, e.g. Grumbledook's sword fern variants): measure the model
+			if (info.max.x - info.min.x < 1.0f && info.max.y - info.min.y < 1.0f && info.max.z - info.min.z < 1.0f) {
+				auto* const root = a_ref ? a_ref->Get3D() : nullptr;
+				if (!root || !Branches::ModelBox(root, info.min, info.max)) {
+					a_why = "no object bounds and no model loaded to measure";
+					a_retry = true;
+					return info;
+				}
+			}
 			const float width = std::max(info.max.x - info.min.x, info.max.y - info.min.y);
 			const float height = info.max.z - info.min.z;
 			if (height < 20.0f || width < 16.0f) {
@@ -244,6 +260,10 @@ namespace Flora
 			std::string folders = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
 			for (auto at = folders.find("trees\\"); at != std::string::npos; at = folders.find("trees\\", at)) {
 				folders.replace(at, 5, "_____");
+			}
+			if (HasAny(path, kUnique) || HasAny(edid, kUnique)) {
+				a_why = "a unique or quest tree";
+				return info;
 			}
 			if (HasAny(path, kNever) || HasAny(edid, kNever)) {
 				a_why = "model path or Editor ID says it's no bendable plant";
@@ -290,13 +310,20 @@ namespace Flora
 			return info;
 		}
 
-		const BaseInfo& InfoOf(RE::TESBoundObject* a_base)
+		const BaseInfo& InfoOf(RE::TESBoundObject* a_base, RE::TESObjectREFR* a_ref)
 		{
 			if (const auto it = bases.find(a_base); it != bases.end()) {
 				return it->second;
 			}
 			std::string why;
-			const auto& info = bases.emplace(a_base, Classify(a_base, why)).first->second;
+			bool        retry = false;
+			auto        made = Classify(a_base, a_ref, why, retry);
+			if (retry) {
+				static const BaseInfo notYet;
+				return notYet;
+			}
+			made.why = why;
+			const auto& info = bases.emplace(a_base, made).first->second;
 			if (tuning.debugLog && classifiedLogged < 400) {
 				++classifiedLogged;
 				logs::debug("{:08X} {} ({}): {}{}", a_base->GetFormID(), a_base->GetFormEditorID(), ModelOf(a_base) ? ModelOf(a_base) : "",
@@ -557,21 +584,40 @@ namespace Flora
 		// ---- finding plants near movers
 
 		// a reference that is a plant the settings let move; false otherwise
-		bool MakeCandidate(RE::TESObjectREFR* a_ref, Candidate& a_c)
+		// a_why: why not (for the detailed log), empty if it isn't a TREE, STAT or FLOR at all
+		bool MakeCandidate(RE::TESObjectREFR* a_ref, Candidate& a_c, std::string_view& a_why)
 		{
+			a_why = {};
 			auto* const base = a_ref->GetBaseObject();
 			if (!base || !(base->Is(RE::FormType::Tree) || base->Is(RE::FormType::Static) || base->Is(RE::FormType::Flora))) {
 				return false;
 			}
-			const auto& info = InfoOf(base);
-			if (!info.plant || !tuning.kinds[info.kind].enabled || tuning.kinds[info.kind].strength <= 0.0f) {
+			const auto& info = InfoOf(base, a_ref);
+			if (!info.plant) {
+				a_why = info.why.empty() ? std::string_view("not measured yet") : std::string_view(info.why);
+				return false;
+			}
+			if (!tuning.kinds[info.kind].enabled || tuning.kinds[info.kind].strength <= 0.0f) {
+				a_why = "its kind is off in the menu";
 				return false;
 			}
 			if (a_ref->IsDisabled() || a_ref->IsDeleted()) {
+				a_why = "disabled";
+				return false;
+			}
+			// quest and scene trees: placed persistent (almost no plain plant is: 6 of Skyrim.esm's 125,000 plants, but
+			// every Ancestor Glade tree) or held by a quest alias
+			if (a_ref->IsPersistent()) {
+				a_why = "a persistent reference (quest or scene object)";
+				return false;
+			}
+			if (a_ref->extraList.HasType(RE::ExtraDataType::kAliasInstanceArray)) {
+				a_why = "held by a quest alias";
 				return false;
 			}
 			auto* const root = a_ref->Get3D();
 			if (!root) {
+				a_why = "no 3D loaded";
 				return false;
 			}
 			const float scale = a_ref->GetScale();
@@ -583,6 +629,7 @@ namespace Flora
 			const bool  wide = info.kind != Settings::kTrees && width > tuning.maxWidth;
 			const bool  big = tall || wide;
 			if ((tall && !tuning.bigTrees) || (big && tuning.parting <= 0.0f)) {
+				a_why = tall && !tuning.bigTrees ? "a tall tree (Big trees is off)" : "too big to lean and Branch parting is off";
 				return false;
 			}
 			a_c.handle = a_ref->GetHandle();
@@ -628,8 +675,23 @@ namespace Flora
 					}
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
-				if (Candidate c; MakeCandidate(a_ref, c)) {
+				Candidate        c;
+				std::string_view why;
+				const bool       ok = MakeCandidate(a_ref, c, why);
+				if (ok) {
 					found.push_back(c);
+				}
+				// detailed log: every plant-like object right next to you once, moving or not and why
+				if (tuning.debugLog && (ok || !why.empty()) && nearLogged.size() < 300 && a_ref->GetPosition().GetSquaredDistance(here) < 300.0f * 300.0f &&
+					nearLogged.insert(a_ref->GetFormID()).second) {
+					auto* const base = a_ref->GetBaseObject();
+					const auto  model = base ? ModelOf(base) : nullptr;
+					if (ok) {
+						logs::debug("near you: ref {:08X} {} ({}): moves as {}, detection radius {:.0f}, height {:.0f}, base {:.0f} below you",
+							a_ref->GetFormID(), base->GetFormEditorID(), model ? model : "", Settings::kKindNames[c.kind], c.radius, c.height, here.z - c.center.z);
+					} else {
+						logs::debug("near you: ref {:08X} {} ({}): not moved: {}", a_ref->GetFormID(), base ? base->GetFormEditorID() : "", model ? model : "", why);
+					}
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
@@ -1425,8 +1487,9 @@ namespace Flora
 			};
 			std::vector<Reached> reached;
 			tes->ForEachReferenceInRange(a_actor, reach + 260.0f, [&](RE::TESObjectREFR* a_ref) {
-				Candidate c;
-				if (!a_ref || !MakeCandidate(a_ref, c) || (!a_shout && c.big)) {
+				Candidate        c;
+				std::string_view why;
+				if (!a_ref || !MakeCandidate(a_ref, c, why) || (!a_shout && c.big)) {
 					return RE::BSContainer::ForEachResult::kContinue;  // a blade doesn't move a big tree
 				}
 				const float dz = c.center.z - origin.z;
