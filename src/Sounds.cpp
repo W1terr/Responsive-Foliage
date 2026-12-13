@@ -14,13 +14,16 @@ namespace Sounds
 			float       perSecond;  // all of this kind together, at most
 		};
 		constexpr std::array<SoundInfo, kSoundCount> kSounds{ {
-			{ "Leaves", 2, 6.0f },
+			{ "Leaves", 6, 6.0f },
 			{ "Branch", 2, 3.0f },
 		} };
 		constexpr float kHearing = 2500.0f;  // farther from the player: not played at all
 
-		std::array<RE::BSISoundDescriptor*, kSoundCount> descriptors{};
-		std::array<float, kSoundCount>                   tokens{ 2.0f, 2.0f };
+		// one descriptor per file: we pick the file ourselves, never the same one twice in a row
+		std::array<std::vector<RE::BSISoundDescriptor*>, kSoundCount> descriptors{};
+		std::array<std::size_t, kSoundCount>                          last{ SIZE_MAX, SIZE_MAX };
+		std::array<float, kSoundCount>                                tokens{ 2.0f, 2.0f };
+		std::minstd_rand                                              rng{ 0x50ED };
 
 		bool Same(const RE::BSResource::ID& a_a, const RE::BSResource::ID& a_b)
 		{
@@ -49,8 +52,8 @@ namespace Sounds
 			return "Sound\\";
 		}
 
-		// a copy of the template's descriptor playing our files
-		RE::BGSStandardSoundDef* MakeDefinition(const RE::BGSStandardSoundDef* a_template, const SoundInfo& a_kind, const std::string& a_prefix)
+		// a copy of the template's descriptor playing one of our files
+		RE::BGSStandardSoundDef* MakeDefinition(const RE::BGSStandardSoundDef* a_template, const SoundInfo& a_kind, int a_file, const std::string& a_prefix)
 		{
 			const auto definition = static_cast<RE::BGSStandardSoundDef*>(RE::malloc(sizeof(RE::BGSStandardSoundDef)));
 			if (!definition) {
@@ -62,11 +65,9 @@ namespace Sounds
 			definition->alternateSoundFormID = 0;
 			definition->soundCharacteristics.staticAttenuation = 0;  // the template is turned down (grass steps): ours at full level
 			definition->soundCharacteristics.frequencyVariance = std::max<std::uint8_t>(definition->soundCharacteristics.frequencyVariance, 10);
-			for (int i = 1; i <= a_kind.count; ++i) {
-				RE::BSResource::ID id;
-				id.GenerateFromPath(std::format("{}fx\\ResponsiveFoliage\\{}{:02}.wav", a_prefix, a_kind.files, i).c_str());
-				definition->soundFiles.push_back(id);
-			}
+			RE::BSResource::ID id;
+			id.GenerateFromPath(std::format("{}fx\\ResponsiveFoliage\\{}{:02}.wav", a_prefix, a_kind.files, a_file).c_str());
+			definition->soundFiles.push_back(id);
 			return definition;
 		}
 	}
@@ -82,20 +83,22 @@ namespace Sounds
 		const auto prefix = Prefix(templ);
 		const auto factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::BGSSoundDescriptorForm>();
 		for (std::size_t k = 0; k < kSoundCount; ++k) {
-			const auto definition = MakeDefinition(templ, kSounds[k], prefix);
-			if (!definition) {
-				continue;
-			}
-			// a form of its own around it, like the game's own sounds (else the descriptor alone)
-			const auto form = factory ? factory->Create() : nullptr;
-			if (form) {
-				form->soundDescriptor = definition;
-				descriptors[k] = form;
-			} else {
-				descriptors[k] = definition;
+			for (int file = 1; file <= kSounds[k].count; ++file) {
+				const auto definition = MakeDefinition(templ, kSounds[k], file, prefix);
+				if (!definition) {
+					continue;
+				}
+				// a form of its own around it, like the game's own sounds (else the descriptor alone)
+				const auto form = factory ? factory->Create() : nullptr;
+				if (form) {
+					form->soundDescriptor = definition;
+					descriptors[k].push_back(form);
+				} else {
+					descriptors[k].push_back(definition);
+				}
 			}
 		}
-		logs::info("sounds: leaf and branch sounds ready (files named '{}fx\\ResponsiveFoliage\\...')", prefix);
+		logs::info("sounds: {} leaf and {} branch sounds ready (files named '{}fx\\ResponsiveFoliage\\...')", descriptors[0].size(), descriptors[1].size(), prefix);
 	}
 
 	void Play(Sound a_sound, const RE::NiPoint3& a_position, float a_volume)
@@ -103,7 +106,7 @@ namespace Sounds
 		const auto  k = static_cast<std::size_t>(a_sound);
 		auto* const audio = RE::BSAudioManager::GetSingleton();
 		auto* const player = RE::PlayerCharacter::GetSingleton();
-		if (!audio || !player || !descriptors[k]) {
+		if (!audio || !player || descriptors[k].empty()) {
 			return;
 		}
 		if (a_volume <= 0.01f || tokens[k] < 1.0f) {
@@ -112,10 +115,17 @@ namespace Sounds
 		if (player->GetPosition().GetSquaredDistance(a_position) > kHearing * kHearing) {
 			return;
 		}
+		// a random file, not the one played last
+		const auto count = descriptors[k].size();
+		auto       pick = std::uniform_int_distribution<std::size_t>(0, count - 1)(rng);
+		if (count > 1 && pick == last[k]) {
+			pick = (pick + 1 + std::uniform_int_distribution<std::size_t>(0, count - 2)(rng)) % count;
+		}
 		RE::BSSoundHandle handle;
-		if (!audio->GetSoundHandle(handle, descriptors[k]) || !handle.IsValid()) {
+		if (!audio->GetSoundHandle(handle, descriptors[k][pick]) || !handle.IsValid()) {
 			return;
 		}
+		last[k] = pick;
 		handle.SetPosition(a_position);
 		handle.SetVolume(std::min(a_volume, 1.0f));
 		if (handle.Play()) {

@@ -41,8 +41,9 @@ namespace Branches
 
 	// the meshes of a plant's 3D that can be deformed (plain triangle shapes, not skinned, with a CPU vertex copy);
 	// nullptr if none. a_rootRest = the root's world transform without any lean of ours.
-	// a_bits: small pieces may fall off
-	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits);
+	// a_bits: small pieces may fall off; a_wall: ivy on a wall (each leaf lifts off the wall about its top instead of
+	// being pushed aside, which would push it into the wall)
+	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall = false);
 
 	// falling bits: the plant's own small pieces (leaves, petals) knocked off by someone walking through: they fly,
 	// drift on the wind, land and shrink away after a few seconds, then grow back in their place on the plant
@@ -56,7 +57,7 @@ namespace Branches
 	// pushes the vertices away from the contacts and moves the bits; a_width = size of the parted area around a body
 	void Deform(Plant& a_plant, std::span<const Contact> a_contacts, float a_strength, float a_width, const BitTuning& a_bits, float a_dt);
 
-	bool Busy(const Plant& a_plant);  // bits still in the air: keep the plant's copy
+	bool Busy(const Plant& a_plant);  // bits still in the air or branches still swinging back: keep the plant's copy
 
 	// a random point (world) on the plant's foliage (bark left out) close to a_contact's body, between its knees and the
 	// top of its head, where it is drawn now; false if none was found
@@ -71,6 +72,18 @@ namespace Branches
 	// the box around a plant's loaded 3D, in its root's space (unscaled), from the real vertices where possible; for
 	// records saved without object bounds (OBND 0 0 0). false if it has nothing to measure
 	bool ModelBox(RE::NiAVObject* a_root, RE::NiPoint3& a_min, RE::NiPoint3& a_max);
+
+	// what a loaded model is made of, to tell foliage from rocks without knowing its name
+	struct Look
+	{
+		float rockShare{ 0.0f };  // share of its vertices drawn with rock, dirt, cliff or riverbed textures (0..1)
+		bool  water{ false };     // has a water surface (streams, ponds)
+		bool  sways{ false };     // swings in the wind like the game's plants (leaf or tree node, tree wind shader)
+		bool  leafCards{ false }; // a swaying part is drawn with cut-out (alpha tested) leaves or blades, like real foliage
+		bool  skipped{ false };   // drawn with the textures of a model the mod leaves alone (Witcherun's hedges)
+		bool  leaves{ false };    // a texture named for leaves or foliage
+	};
+	Look LookOf(RE::NiAVObject* a_root);
 
 	int  Attached();          // plants with their own vertex buffers now
 	bool CpuCopiesMissing();  // a mesh had no CPU vertex copy (parting can't work on it)

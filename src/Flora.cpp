@@ -30,9 +30,9 @@ namespace Flora
 		using Settings::Kind;
 
 		// how far each kind leans (degrees) when someone stands right in it, at strength 1
-		constexpr std::array<float, Settings::kKinds> kMaxAngle{ 20.0f, 7.0f, 28.0f, 22.0f, 15.0f };
+		constexpr std::array<float, Settings::kKinds> kMaxAngle{ 20.0f, 7.0f, 28.0f, 22.0f, 15.0f, 30.0f, 0.0f };
 		// share of a plant's half width that is its detection area (trees: only near the trunk)
-		constexpr std::array<float, Settings::kKinds> kReachShare{ 0.8f, 0.45f, 0.85f, 0.8f, 0.7f };
+		constexpr std::array<float, Settings::kKinds> kReachShare{ 0.8f, 0.45f, 0.85f, 0.8f, 0.7f, 0.9f, 0.9f };
 
 		constexpr float kMaxSin = 0.7f;           // never more than ~44 degrees whatever the settings
 		constexpr float kScanInterval = 0.25f;    // seconds between reference scans
@@ -43,12 +43,15 @@ namespace Flora
 		constexpr float kPushTime = 0.3f;          // seconds to lean into a push
 		constexpr float kReturnTime = 1.2f;        // seconds to stand back up
 		constexpr float kSpringiness = 0.35f;      // 0: stands up without swinging past, 1: sways a few times
+		constexpr float kHangReturnTime = 1.6f;    // hanging vines swing back slower
+		constexpr float kHangSpringiness = 0.8f;   // and sway to and fro a few times, like a pendulum
 
 		struct BaseInfo
 		{
 			bool         plant{ false };
 			bool         snowy{ false };  // a snow or winter model: shakes snow off when walked through
 			bool         grass{ false };  // a placed grass clump: silent (grass makes no sound)
+			bool         row{ false };    // a hedge or a long row of bush: only its leaves part, it never leans whole
 			Kind         kind{ Settings::kOther };
 			RE::NiPoint3 min;
 			RE::NiPoint3 max;
@@ -67,6 +70,9 @@ namespace Flora
 			bool                big{ false };  // a tree over the height limit or a plant over the width limit: branches only, no lean
 			bool                snowy{ false };
 			bool                grass{ false };
+			bool                row{ false };    // hedge: parts, never leans whole
+			float               topZ{ 0.0f };    // hanging plants: where they hang from (world z)
+			RE::NiPoint3        pivot;           // hanging plants: the top they swing from, in the root's space
 		};
 
 		struct Mover
@@ -90,6 +96,9 @@ namespace Flora
 			RE::NiPointer<RE::NiAVObject> root;
 			RE::NiMatrix3                 rest;     // the root's own rotation
 			RE::NiMatrix3                 written;  // what we put there last
+			RE::NiPoint3                  restTranslate;     // hanging plants swing from their top: the root moves too
+			RE::NiPoint3                  writtenTranslate;
+			RE::NiPoint3                  pivot;             // the top they hang from, in the root's space
 			RE::NiPoint2                  lean;     // sine of the lean angle along x and y (world)
 			RE::NiPoint2                  vel;
 			RE::NiPoint2                  target;
@@ -135,6 +144,7 @@ namespace Flora
 			bool                big{ false };
 			bool                snowy{ false };
 			bool                grass{ false };
+			bool                hanging{ false };
 			float               height{ 0.0f };
 		};
 
@@ -144,6 +154,7 @@ namespace Flora
 
 		std::unordered_map<const RE::TESBoundObject*, BaseInfo> bases;
 		std::unordered_set<RE::FormID>                          nearLogged;  // detailed log: references next to you already listed
+		std::unordered_map<RE::FormID, bool>                    scripted;    // per reference: a script is placed on it (asked once)
 		std::vector<Candidate>                                  nearList;
 		std::vector<Mover>                                      movers;
 		std::vector<Mover>                                      previous;  // movers before the last gather (kept state)
@@ -175,19 +186,43 @@ namespace Flora
 			"drip", "cobweb", "spiderweb", "roots", "rock", "cliff", "boulder", "mushroom", "fung", "shroom", "lichen", "creep", "cabbage",
 			"gourd", "pumpkin", "glacier", "icicle", "lod\\", "effects\\", "fx", "corpse", "skeleton", "statue", "ruin", "nest", "hive",
 			"clam", "salmon", "fish", "egg", "purse", "coin", "cheese", "skewer", "garlic", "barnacle", "tapestry", "flag", "rope",
-			"chain", "dwemer", "falmer\\", "furniture\\", "architecture\\", "dungeons\\", "weapons\\", "armor\\", "actors\\" };
+			"chain", "dwemer", "falmer\\", "furniture\\", "architecture\\", "dungeons\\", "weapons\\", "armor\\", "actors\\",
+			// fallen branches and branch piles lie on the ground; streams, ponds and terrain pieces aren't plants
+			"branch_", "branch0", "branch.", "branches", "branchpile", "fallen", "debris", "stream", "waterfall", "pond", "decal", "rubble", "gravel", "pebble", "stone", "slab", "mound",
+			"dirt", "puddle", "snowdrift", "mountains\\", "tombstone" };
 		constexpr std::initializer_list<std::string_view> kBushWords{ "shrub", "bush", "thicket", "hedge", "juniper", "briar", "bramble",
 			"snowberr", "vinemaple", "heather", "gorse", "scrub" };
 		constexpr std::initializer_list<std::string_view> kTreeWords{ "tree", "sapling", "pine", "aspen", "birch", "willow", "spruce",
 			"maple", "cypress", "cedar" };
 		constexpr std::initializer_list<std::string_view> kPlantWords{ "fern", "flower", "plant", "grass", "weed", "reed", "clover",
 			"cattail", "lavender", "thistle", "nettle", "herb", "kelp", "cotton", "wheat", "ivy", "bracken", "sedge", "lily", "vine",
-			"bloom", "blossom", "leek", "deathbell", "tundra" };
+			"bloom", "blossom", "leek", "deathbell" };
+		// tree, bush and plant kinds that are short or sit inside other words ("oak" in "cloak", "elm" in "helm"): only
+		// counted at the start of a word (Nature of the Wild Lands' oak_, alder_, elm_, beech_, sambucus_...)
+		constexpr std::initializer_list<std::string_view> kTreeKinds{ "oak", "elm", "alder", "beech", "conifer", "hornbeam", "ficus",
+			"fagus", "larch", "poplar", "linden", "chestnut", "acacia", "palm", "baobab", "sequoia", "redwood" };
+		constexpr std::initializer_list<std::string_view> kBushKinds{ "sambucus", "rubus", "elderberr", "raspberr", "blackberr", "hazel",
+			"rhododendron", "boxwood", "laurel", "azalea" };
+		constexpr std::initializer_list<std::string_view> kPlantKinds{ "typha", "geranium", "tundra", "dandelion", "poppy", "daisy",
+			"tulip", "rose", "nightshade" };
 		// one-of-a-kind and quest trees: the Gildergreen (and the Eldergleam, the same model), its sapling, the Ancestor
 		// Glade trees; they stay as their quests and scenes made them
 		constexpr std::initializer_list<std::string_view> kUnique{ "wrtemple", "gildergreen", "eldergleam", "ancestorglade", "ancestorsglade" };
 		// folders modded flora tends to live in, for TREE objects no word above names
 		constexpr std::initializer_list<std::string_view> kFloraFolders{ "landscape\\", "veget", "flora", "foliage", "plants\\", "trees\\" };
+
+		// a_word at the start of a word of a_text (not after a letter)
+		bool HasWord(std::string_view a_text, std::initializer_list<std::string_view> a_words)
+		{
+			for (const auto word : a_words) {
+				for (auto at = a_text.find(word); at != std::string_view::npos; at = a_text.find(word, at + 1)) {
+					if (at == 0 || !std::isalpha(static_cast<unsigned char>(a_text[at - 1]))) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
 
 		std::string Lower(std::string_view a_text)
 		{
@@ -229,12 +264,38 @@ namespace Flora
 			info.min = { static_cast<float>(bound.boundMin.x), static_cast<float>(bound.boundMin.y), static_cast<float>(bound.boundMin.z) };
 			info.max = { static_cast<float>(bound.boundMax.x), static_cast<float>(bound.boundMax.y), static_cast<float>(bound.boundMax.z) };
 			// records made without object bounds (OBND 0 0 0, e.g. Grumbledook's sword fern variants): measure the model
+			auto* const loaded = a_ref ? a_ref->Get3D() : nullptr;
 			if (info.max.x - info.min.x < 1.0f && info.max.y - info.min.y < 1.0f && info.max.z - info.min.z < 1.0f) {
-				auto* const root = a_ref ? a_ref->Get3D() : nullptr;
-				if (!root || !Branches::ModelBox(root, info.min, info.max)) {
+				if (!loaded || !Branches::ModelBox(loaded, info.min, info.max)) {
 					a_why = "no object bounds and no model loaded to measure";
 					a_retry = true;
 					return info;
+				}
+			} else if (const float h = info.max.z - info.min.z; info.min.z < -(0.3f * h + 10.0f) || info.max.z <= 0.0f) {
+				// the origin isn't at the bottom: something hanging or on a wall, or bounds that don't fit the model at
+				// all (Blubbo's Markarth trees say they stand 2600 units below their origin). The model decides
+				if (!loaded) {
+					a_why = "model not loaded yet";
+					a_retry = true;
+					return info;
+				}
+				RE::NiPoint3 lo;
+				RE::NiPoint3 hi;
+				if (Branches::ModelBox(loaded, lo, hi)) {
+					const float mh = hi.z - lo.z;
+					const float mw = std::max(hi.x - lo.x, hi.y - lo.y);
+					const float ow = std::max(info.max.x - info.min.x, info.max.y - info.min.y);
+					const float slack = 0.25f * mh + 20.0f;
+					if (mh > 1.0f && mw > 1.0f &&
+						(std::abs(info.min.z - lo.z) > slack || std::abs(info.max.z - hi.z) > slack || h > 2.0f * mh || h < 0.5f * mh || ow > 2.0f * mw ||
+							ow < 0.5f * mw)) {
+						if (tuning.debugLog) {
+							logs::debug("{:08X} ({}): object bounds z {:.0f}..{:.0f}, {:.0f} wide don't fit the model (z {:.0f}..{:.0f}, {:.0f} wide): the model counts",
+								a_base->GetFormID(), model, info.min.z, info.max.z, ow, lo.z, hi.z, mw);
+						}
+						info.min = lo;
+						info.max = hi;
+					}
 				}
 			}
 			const float width = std::max(info.max.x - info.min.x, info.max.y - info.min.y);
@@ -243,15 +304,44 @@ namespace Flora
 				a_why = "too flat or too small";
 				return info;
 			}
-			// hanging moss, cliff ferns: their origin is not at their base
-			if (info.min.z < -(0.3f * height + 10.0f)) {
-				a_why = "origin not at its base (hangs or grows out of a wall)";
+			const auto path = Lower(model);
+			const auto file = std::string_view(path).substr(path.find_last_of('\\') == std::string::npos ? 0 : path.find_last_of('\\') + 1);
+			// ivy on walls (vanilla Architecture\Farmhouse\Ivy01..03 and their variants): its leaves lift off the wall
+			// where someone brushes past. Walls and fences that come with ivy grown on them stay still
+			const bool ivy = HasAny(file, { "ivy" }) && !HasAny(file, { "wall", "fence", "house", "bridge", "gate", "door", "tower", "stone", "arch", "ruin" });
+			// hanging moss, vines and roots: their origin is not at their base. They swing from their top, unless they lie
+			// flat against a wall (then they are wall ivy too); other things like that (cliff ferns, lanterns) stay still
+			if (ivy || info.min.z < -(0.3f * height + 10.0f)) {
+				const float depth = std::min(info.max.x - info.min.x, info.max.y - info.min.y);
+				const bool  named = ivy || (HasAny(path, { "hanging", "vine", "ivy", "moss", "roots", "liana", "creeper" }) &&
+				                              !HasAny(path, { "architecture\\", "furniture\\", "clutter\\", "effects\\", "lod\\", "weapons\\", "armor\\",
+												  "actors\\", "lantern", "chain", "rope", "bone", "banner", "cobweb", "spiderweb", "mosscover", "brazier",
+												  "cage" }));
+				if (!named) {
+					a_why = "origin not at its base (hangs or grows out of a wall)";
+					return info;
+				}
+				if (!loaded) {
+					a_why = "model not loaded yet";
+					a_retry = true;
+					return info;
+				}
+				if (Branches::LookOf(loaded).water) {
+					a_why = "has a water surface";
+					return info;
+				}
+				info.kind = ivy || (depth < 0.3f * width && depth < 40.0f) ? Settings::kIvy : Settings::kHanging;
+				info.plant = true;
+				a_why = Settings::kKindNames[info.kind];
 				return info;
 			}
-			const auto path = Lower(model);
 			// what the plant is called: its file name and Editor ID (every TREE record's starts with "Tree", and
-			// "landscape\trees\" holds shrubs and nettles too, so neither says it's a tree)
-			std::string edid = Lower(a_base->GetFormEditorID() ? a_base->GetFormEditorID() : "");
+			// "landscape\trees\" holds shrubs and nettles too, so neither says it's a tree). Statics' Editor IDs name
+			// the ground they're tinted for (TundraStreamBend01PineForest02, MountainTrim02FieldGrass01), not what they
+			// are, so only TREE records' count
+			const bool  tree = type == RE::FormType::Tree;
+			std::string fullEdid = Lower(a_base->GetFormEditorID() ? a_base->GetFormEditorID() : "");
+			std::string edid = tree ? fullEdid : std::string();
 			if (edid.starts_with("tree")) {
 				edid.erase(0, 4);
 			}
@@ -261,27 +351,52 @@ namespace Flora
 			for (auto at = folders.find("trees\\"); at != std::string::npos; at = folders.find("trees\\", at)) {
 				folders.replace(at, 5, "_____");
 			}
-			if (HasAny(path, kUnique) || HasAny(edid, kUnique)) {
+			if (HasAny(path, kUnique) || HasAny(fullEdid, kUnique)) {
 				a_why = "a unique or quest tree";
+				return info;
+			}
+			// Witcherun's hedges (Elrian's witcher_plants_srt, also used by other mods): left alone
+			if (path.find("witcher_plants_srt\\hedge\\") != std::string::npos) {
+				a_why = "Witcherun hedge, left alone";
 				return info;
 			}
 			if (HasAny(path, kNever) || HasAny(edid, kNever)) {
 				a_why = "model path or Editor ID says it's no bendable plant";
 				return info;
 			}
-			const bool tree = type == RE::FormType::Tree;
+			// what the model is made of: rocks, streams and terrain pieces out, unnamed foliage (mods that give
+			// plants their own model paths: 3D Trees and Plants, Nature of the Wild Lands) in
+			if (!loaded) {
+				a_why = "model not loaded yet";
+				a_retry = true;
+				return info;
+			}
+			const auto look = Branches::LookOf(loaded);
+			if (look.water) {
+				a_why = "has a water surface (stream or pond)";
+				return info;
+			}
+			if (look.skipped) {
+				a_why = "uses Witcherun's hedge textures, left alone";
+				return info;
+			}
+			if (look.rockShare >= 0.3f) {
+				a_why = "made of rock, dirt or cliff textures";
+				return info;
+			}
 			const bool produces = tree && static_cast<RE::TESObjectTREE*>(a_base)->produceItem != nullptr;
 			bool       found = false;
 			for (const std::string* words : std::array<const std::string*, 2>{ &names, &folders }) {
-				if (HasAny(*words, kBushWords)) {
+				if (HasAny(*words, kBushWords) || HasWord(*words, kBushKinds)) {
 					info.kind = produces ? Settings::kHarvest : Settings::kBushes;
-				} else if (HasAny(*words, kTreeWords)) {
-					if (words->find("dead") != std::string::npos) {
+				} else if (HasAny(*words, kTreeWords) || HasWord(*words, kTreeKinds)) {
+					// (unless it has leaves: Blubbo's leafy Markarth trees reuse a dead pine's name)
+					if (words->find("dead") != std::string::npos && !look.leaves) {
 						a_why = "a dead tree";
 						return info;
 					}
 					info.kind = Settings::kTrees;
-				} else if (HasAny(*words, kPlantWords)) {
+				} else if (HasAny(*words, kPlantWords) || HasWord(*words, kPlantKinds)) {
 					info.kind = produces ? Settings::kHarvest : Settings::kPlants;
 				} else {
 					continue;
@@ -290,21 +405,35 @@ namespace Flora
 				break;
 			}
 			if (!found) {
-				if (tree && HasAny(path, kFloraFolders)) {
+				// no name says it: the game's foliage wind (leaf or tree nodes, tree wind shader) does
+				// (props in clutter folders and swaying things without cut-out leaves, like cloth, stay out)
+				const bool foliage = look.sways && look.leafCards && !HasAny(path, { "clutter\\", "interface\\", "magic\\", "sky\\" });
+				if (foliage || (tree && HasAny(path, kFloraFolders))) {
 					info.kind = produces ? Settings::kHarvest : Settings::kOther;
 				} else {
-					a_why = tree ? "a TREE object outside flora folders (banners, drips)" : "no plant word in its model path";
+					a_why = tree ? "a TREE object outside flora folders that doesn't sway (banners, drips)" :
+					               "no plant word in its model path and it doesn't sway in the wind like foliage";
 					return info;
 				}
+			}
+			// unnamed tall ones are trees: they keep to the tree height limit instead of leaning whole
+			if (info.kind == Settings::kOther && height > 600.0f) {
+				info.kind = Settings::kTrees;
 			}
 			if (produces && info.kind == Settings::kPlants) {
 				info.kind = Settings::kHarvest;
 			}
 			// snow variants (vanilla TreePineForestSnow, TreePineShrub02Snow) and winter ones (Nature of the Wild Lands
 			// spruce_common_lowest01_winter); snowberries are no snow
-			info.snowy = (HasAny(path, { "snow", "winter" }) || HasAny(edid, { "snow", "winter" })) && !HasAny(path, { "snowberr" }) &&
-			             !HasAny(edid, { "snowberr" });
+			info.snowy = (HasAny(path, { "snow", "winter" }) || HasAny(fullEdid, { "snow", "winter" })) && !HasAny(path, { "snowberr" }) &&
+			             !HasAny(fullEdid, { "snowberr" });
 			info.grass = info.kind == Settings::kPlants && HasAny(names, { "grass", "sedge", "reed", "cattail", "wheat", "tundra" });
+			// hedges and long rows of bush (Witcherun's hedges stand in lines): one tilting whole looks wrong beside the
+			// straight ones next to it
+			const float sideX = info.max.x - info.min.x;
+			const float sideY = info.max.y - info.min.y;
+			info.row = (info.kind == Settings::kBushes || info.kind == Settings::kOther) &&
+			           (HasAny(names, { "hedge", "boxwood" }) || std::max(sideX, sideY) >= 2.0f * std::max(std::min(sideX, sideY), 1.0f));
 			info.plant = true;
 			a_why = Settings::kKindNames[info.kind];
 			return info;
@@ -583,6 +712,56 @@ namespace Flora
 
 		// ---- finding plants near movers
 
+		// a script placed on a persistent reference (quest and scene trees: the Gildergreen, mod quest trees). TREE and
+		// STAT records can't carry scripts, so any script bound to their reference was put there in the Creation Kit;
+		// flora records can (harvest scripts), so those aren't asked
+		bool HasScripts(RE::TESObjectREFR* a_ref)
+		{
+			const auto* base = a_ref->GetBaseObject();
+			if (!base || base->Is(RE::FormType::Flora)) {
+				return false;
+			}
+			// plants you can pick: harvest and respawn scripts (Dawnguard's mountain flowers carry some), never a quest tree
+			if (base->Is(RE::FormType::Tree) && static_cast<const RE::TESObjectTREE*>(base)->produceItem) {
+				return false;
+			}
+			// scripts placed in the Creation Kit don't come and go while you play: asked once per reference (every scan
+			// would take the script engine's lock for each plant around)
+			if (const auto known = scripted.find(a_ref->GetFormID()); known != scripted.end()) {
+				return known->second;
+			}
+			auto* const vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			auto* const policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!policy) {
+				return false;
+			}
+			bool       has = false;
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			if (handle != policy->EmptyHandle()) {
+				RE::BSSpinLockGuard guard(vm->attachedScriptsLock);
+				const auto          it = vm->attachedScripts.find(handle);
+				has = it != vm->attachedScripts.end() && !it->second.empty();
+				if (has && tuning.debugLog) {
+					std::string names;
+					for (const auto& script : it->second) {
+						const auto* type = script ? script->GetTypeInfo() : nullptr;
+						names += names.empty() ? "" : ", ";
+						names += type && type->GetName() ? type->GetName() : "?";
+					}
+					logs::debug("ref {:08X} has scripts attached: {}{}", a_ref->GetFormID(), names,
+						a_ref->IsPersistent() ? "" : " (not persistent: put on by a mod while playing, ignored)");
+				}
+			}
+			// quest and scene trees are persistent (their quests point at them). Other mods bind scripts to ordinary
+			// plants while you play (vanilla snowy pine shrubs in Riverwood had some): those don't count
+			has = has && a_ref->IsPersistent();
+			if (scripted.size() > 8192) {
+				scripted.clear();
+			}
+			scripted.emplace(a_ref->GetFormID(), has);
+			return has;
+		}
+
 		// a reference that is a plant the settings let move; false otherwise
 		// a_why: why not (for the detailed log), empty if it isn't a TREE, STAT or FLOR at all
 		bool MakeCandidate(RE::TESObjectREFR* a_ref, Candidate& a_c, std::string_view& a_why)
@@ -605,12 +784,8 @@ namespace Flora
 				a_why = "disabled";
 				return false;
 			}
-			// quest and scene trees: placed persistent (almost no plain plant is: 6 of Skyrim.esm's 125,000 plants, but
-			// every Ancestor Glade tree) or held by a quest alias
-			if (a_ref->IsPersistent()) {
-				a_why = "a persistent reference (quest or scene object)";
-				return false;
-			}
+			// quest and scene trees held by a quest alias (persistent references are no sign: city and worldspace mods
+			// such as Witcherun place all their plants persistent; the Ancestor Glade trees go by name)
 			if (a_ref->extraList.HasType(RE::ExtraDataType::kAliasInstanceArray)) {
 				a_why = "held by a quest alias";
 				return false;
@@ -620,13 +795,17 @@ namespace Flora
 				a_why = "no 3D loaded";
 				return false;
 			}
+			if (HasScripts(a_ref)) {
+				a_why = "has a script attached (quest or scene object)";
+				return false;
+			}
 			const float scale = a_ref->GetScale();
 			const float width = std::max(info.max.x - info.min.x, info.max.y - info.min.y) * scale;
 			const float height = (info.max.z - info.min.z) * scale;
 			// trees over the height limit and bushes or plants over the width limit (vanilla TreePineShrub02 is 606
 			// wide) don't lean: they only part the branches walked through
 			const bool  tall = info.kind == Settings::kTrees && height > tuning.maxTreeHeight;
-			const bool  wide = info.kind != Settings::kTrees && width > tuning.maxWidth;
+			const bool  wide = info.kind != Settings::kTrees && info.kind != Settings::kIvy && width > tuning.maxWidth;
 			const bool  big = tall || wide;
 			if ((tall && !tuning.bigTrees) || (big && tuning.parting <= 0.0f)) {
 				a_why = tall && !tuning.bigTrees ? "a tall tree (Big trees is off)" : "too big to lean and Branch parting is off";
@@ -641,9 +820,19 @@ namespace Flora
 			a_c.grass = info.grass;
 			a_c.radius = big ? 0.5f * width : 0.5f * width * kReachShare[info.kind] * tuning.reach;
 			a_c.fullRadius = 0.5f * width * tuning.reach;
+			a_c.row = info.row;
 			const RE::NiPoint3 middle{ 0.5f * (info.min.x + info.max.x), 0.5f * (info.min.y + info.max.y), 0.0f };
 			a_c.center = root->world.translate + root->world.rotate * middle * root->world.scale;
 			a_c.center.z = root->world.translate.z;
+			if (info.kind == Settings::kIvy) {
+				a_c.row = true;  // never leans whole (it would lean into the wall): only its leaves move
+			}
+			if (info.kind == Settings::kHanging || info.kind == Settings::kIvy) {
+				// from its lowest tip (center.z) up to where it hangs from
+				a_c.center.z = root->world.translate.z + info.min.z * root->world.scale;
+				a_c.topZ = root->world.translate.z + info.max.z * root->world.scale;
+				a_c.pivot = { middle.x, middle.y, info.max.z };
+			}
 			return true;
 		}
 
@@ -825,6 +1014,24 @@ namespace Flora
 			});
 		}
 
+		RE::NiTransform RootRest(const Bent& a_b)
+		{
+			auto* const     root = a_b.root.get();
+			RE::NiTransform rest = root->local;
+			rest.rotate = a_b.rest;
+			if (a_b.hanging) {
+				rest.translate = a_b.restTranslate;
+			}
+			if (const auto* parent = root->parent) {
+				RE::NiTransform out;
+				out.rotate = parent->world.rotate * rest.rotate;
+				out.scale = parent->world.scale * rest.scale;
+				out.translate = parent->world.translate + parent->world.rotate * (rest.translate * parent->world.scale);
+				return out;
+			}
+			return rest;
+		}
+
 		void Apply(Bent& a_b)
 		{
 			auto* const root = a_b.root.get();
@@ -834,8 +1041,25 @@ namespace Flora
 			if (root->parent) {
 				parent = root->parent->world.rotate;
 			}
-			// the lean is in world space: carry it into the parent's frame, then put it before the plant's own rotation
-			root->local.rotate = parent.Transpose() * lean * parent * a_b.rest;
+			if (a_b.hanging) {
+				// swings from its top: the tips go the way the lean points (away from the body), the top stays put
+				const auto     swing = LeanMatrix({ -drawn.x, -drawn.y });
+				const auto     restWorld = RootRest(a_b);
+				const auto     pivot = restWorld.translate + restWorld.rotate * (a_b.pivot * restWorld.scale);
+				const auto     moved = pivot + swing * (restWorld.translate - pivot);
+				RE::NiPoint3   offset = moved - restWorld.translate;
+				float          parentScale = 1.0f;
+				if (root->parent) {
+					parentScale = std::max(root->parent->world.scale, 1e-4f);
+				}
+				offset = parent.Transpose() * offset * (1.0f / parentScale);
+				root->local.rotate = parent.Transpose() * swing * parent * a_b.rest;
+				root->local.translate = a_b.restTranslate + offset;
+				a_b.writtenTranslate = root->local.translate;
+			} else {
+				// the lean is in world space: carry it into the parent's frame, then put it before the plant's own rotation
+				root->local.rotate = parent.Transpose() * lean * parent * a_b.rest;
+			}
 			a_b.written = root->local.rotate;
 			a_b.shown = drawn;
 			const float k = std::sqrt(drawn.x * drawn.x + drawn.y * drawn.y);
@@ -853,6 +1077,9 @@ namespace Flora
 			if (ref && ref->Get3D() == root) {
 				if (root->local.rotate == a_b.written) {
 					root->local.rotate = a_b.rest;
+					if (a_b.hanging && root->local.translate == a_b.writtenTranslate) {
+						root->local.translate = a_b.restTranslate;
+					}
 				}
 				UpdateNode(root, 1.0f);
 			}
@@ -870,8 +1097,9 @@ namespace Flora
 		// spring toward the target: critically damped while pushed, springy while standing back up
 		void Spring(Bent& a_b, float a_dt)
 		{
-			const float omega = 4.0f / (a_b.pushed ? kPushTime : kReturnTime);
-			const float zeta = a_b.pushed ? 1.0f : 1.0f - 0.8f * kSpringiness;
+			const float back = a_b.hanging ? kHangReturnTime : kReturnTime;
+			const float omega = 4.0f / (a_b.pushed ? kPushTime : back);
+			const float zeta = a_b.pushed ? 1.0f : 1.0f - 0.8f * (a_b.hanging ? kHangSpringiness : kSpringiness);
 			const int   steps = std::clamp(static_cast<int>(std::ceil(a_dt / kSubstep)), 1, 12);
 			const float h = a_dt / static_cast<float>(steps);
 			for (int i = 0; i < steps; ++i) {
@@ -884,18 +1112,24 @@ namespace Flora
 			}
 		}
 
+		// the body reaches the plant's height: plants on the ground from below their foot up to most of their height;
+		// hanging ones where the body (feet to head) meets them, from their lowest tip to where they hang from
+		bool HeightMeets(const Candidate& a_c, const Mover& a_m)
+		{
+			if (a_c.kind == Settings::kHanging || a_c.kind == Settings::kIvy) {
+				return a_m.pos.z + a_m.height > a_c.center.z + 10.0f && a_m.pos.z < a_c.topZ;
+			}
+			const float dz = a_m.pos.z - a_c.center.z;
+			return dz >= -100.0f && dz <= std::max(a_c.height * 0.85f, 50.0f);  // not on a bridge above it, or below a cliff plant
+		}
+
 		// how a plant is pushed by everyone in its detection area (sine of the lean, world x/y); zero if nobody
 		RE::NiPoint2 Push(const Candidate& a_c, RE::NiPoint2& a_lastDir)
 		{
 			RE::NiPoint2 push{};
-			const float top = std::max(a_c.height * 0.85f, 50.0f);
 			for (const auto& m : movers) {
-				if (!m.valid) {
+				if (!m.valid || !HeightMeets(a_c, m)) {
 					continue;
-				}
-				const float dz = m.pos.z - a_c.center.z;
-				if (dz < -100.0f || dz > top) {
-					continue;  // on a bridge above it, or below a cliff plant
 				}
 				const float reach = a_c.radius + m.radius;
 				const auto  from = FromBody(m, a_c.center);
@@ -945,15 +1179,10 @@ namespace Flora
 		// bodies close enough to touch the plant's branches (mover indexes)
 		int Touching(const Candidate& a_c, std::array<std::size_t, 3>& a_out)
 		{
-			int         n = 0;
-			const float top = std::max(a_c.height * 0.85f, 50.0f);
+			int n = 0;
 			for (std::size_t i = 0; i < movers.size() && n < 3; ++i) {
 				const auto& m = movers[i];
-				if (!m.valid) {
-					continue;
-				}
-				const float dz = m.pos.z - a_c.center.z;
-				if (dz < -100.0f || dz > top) {
+				if (!m.valid || !HeightMeets(a_c, m)) {
 					continue;
 				}
 				const float reach = a_c.fullRadius + m.radius * 2.4f * tuning.partingWidth;
@@ -1032,21 +1261,6 @@ namespace Flora
 			return any;
 		}
 
-		RE::NiTransform RootRest(const Bent& a_b)
-		{
-			auto* const     root = a_b.root.get();
-			RE::NiTransform rest = root->local;
-			rest.rotate = a_b.rest;
-			if (const auto* parent = root->parent) {
-				RE::NiTransform out;
-				out.rotate = parent->world.rotate * rest.rotate;
-				out.scale = parent->world.scale * rest.scale;
-				out.translate = parent->world.translate + parent->world.rotate * (rest.translate * parent->world.scale);
-				return out;
-			}
-			return rest;
-		}
-
 		bool GustActive(const Bent& a_b) { return a_b.gust.used; }
 
 		int attachBudget{ 0 };  // plants only a gust touches get their branch copies a few per frame (no hitch)
@@ -1071,7 +1285,7 @@ namespace Flora
 
 		void Parting(Bent& a_b, bool a_slotsInUse, bool a_gustOnly, float a_dt)
 		{
-			if (tuning.parting <= 0.0f) {
+			if (tuning.parting <= 0.0f || a_b.hanging) {
 				if (a_b.branches) {
 					a_b.branches.reset();
 					a_b.shown = { 1e3f, 1e3f };  // bounds back
@@ -1097,7 +1311,7 @@ namespace Flora
 					--attachBudget;
 				}
 				a_b.branchesTried = true;
-				a_b.branches = Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f);
+				a_b.branches = Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f, a_b.kind == Settings::kIvy);
 				if (a_b.branches) {
 					a_b.shown = { 1e3f, 1e3f };  // update the node: its culling bounds grew
 				}
@@ -1116,7 +1330,11 @@ namespace Flora
 				}
 				const Branches::BitTuning bits{ tuning.particles, tuning.particleLife, tuning.particleSize };
 				// bushes and young trees: stiffer, longer branches, pushed further so it shows
-				const float kindScale = a_b.kind == Settings::kBushes ? 1.35f : a_b.kind == Settings::kTrees ? 1.6f : 1.0f;
+				// (ivy: its kind's strength, 0.5 by default = as far as other leaves)
+				const float kindScale = a_b.kind == Settings::kBushes ? 1.35f :
+				                        a_b.kind == Settings::kTrees  ? 1.6f :
+				                        a_b.kind == Settings::kIvy    ? 2.0f * tuning.kinds[Settings::kIvy].strength :
+				                                                        1.0f;
 				Branches::Deform(*a_b.branches, std::span(contacts.data(), n), tuning.parting * kindScale, tuning.partingWidth, bits, a_dt);
 			}
 		}
@@ -1187,8 +1405,8 @@ namespace Flora
 		void MakeSounds(Bent& a_b, float a_dt)
 		{
 			const bool woody = a_b.kind == Settings::kBushes || a_b.kind == Settings::kTrees || a_b.kind == Settings::kOther;
-			const bool leaves = tuning.leafSounds > 0.0f;
-			const bool snaps = woody && tuning.branchSounds > 0.0f;
+			const bool leaves = tuning.sounds && tuning.leafSounds > 0.0f;
+			const bool snaps = tuning.sounds && woody && tuning.branchSounds > 0.0f;
 			if (a_b.grass || (!leaves && !snaps)) {
 				return;
 			}
@@ -1231,12 +1449,12 @@ namespace Flora
 					if (gameClock - last >= kRustleGap || gameClock < last) {
 						last = gameClock;
 						const float size = a_b.kind == Settings::kPlants || a_b.kind == Settings::kHarvest ? 0.85f : 1.0f;
-						Sounds::Play(Sounds::Sound::kLeaves, at, tuning.leafSounds * size * std::clamp(0.7f + speed / 500.0f, 0.7f, 1.0f));
+						Sounds::Play(Sounds::Sound::kLeaves, at, tuning.leafSounds * size * std::clamp(0.7f + speed / 500.0f, 0.7f, 1.0f) * Random(0.7f, 1.0f));
 					}
 				}
 				if (snapDue) {
 					slot.snap = -Random(0.0f, 0.8f);
-					Sounds::Play(Sounds::Sound::kBranch, at, tuning.branchSounds * std::clamp(0.75f + speed / 500.0f, 0.75f, 1.0f));
+					Sounds::Play(Sounds::Sound::kBranch, at, tuning.branchSounds * std::clamp(0.75f + speed / 500.0f, 0.75f, 1.0f) * Random(0.75f, 1.0f));
 				}
 			}
 			if (lastRustle.size() > 64) {
@@ -1418,9 +1636,13 @@ namespace Flora
 			b.snowy = a_c.snowy;
 			b.grass = a_c.grass;
 			b.height = a_c.height;
+			b.hanging = a_c.kind == Settings::kHanging;
+			b.pivot = a_c.pivot;
 			b.root = RE::NiPointer<RE::NiAVObject>(root);
 			b.rest = root->local.rotate;
 			b.written = root->local.rotate;
+			b.restTranslate = root->local.translate;
+			b.writtenTranslate = root->local.translate;
 			if (tuning.debugLog && bentLogged < 60) {
 				++bentLogged;
 				const auto* base = ref->GetBaseObject();
@@ -1489,7 +1711,7 @@ namespace Flora
 			tes->ForEachReferenceInRange(a_actor, reach + 260.0f, [&](RE::TESObjectREFR* a_ref) {
 				Candidate        c;
 				std::string_view why;
-				if (!a_ref || !MakeCandidate(a_ref, c, why) || (!a_shout && c.big)) {
+				if (!a_ref || !MakeCandidate(a_ref, c, why) || (!a_shout && c.big) || c.kind == Settings::kIvy) {
 					return RE::BSContainer::ForEachResult::kContinue;  // a blade doesn't move a big tree
 				}
 				const float dz = c.center.z - origin.z;
@@ -1609,6 +1831,7 @@ namespace Flora
 	{
 		UnwatchAll();
 		lastGust.clear();
+		scripted.clear();  // another save: its references may differ
 		RestoreAll();
 		nearList.clear();
 		movers.clear();
@@ -1674,9 +1897,9 @@ namespace Flora
 		for (const auto& c : nearList) {
 			auto it = bent.find(c.id);
 			RE::NiPoint2 lastDir = it != bent.end() ? it->second.lastDir : RE::NiPoint2{ 1.0f, 0.0f };
-			const auto   push = c.big ? RE::NiPoint2{} : Push(c, lastDir);
+			const auto   push = c.big || c.row ? RE::NiPoint2{} : Push(c, lastDir);
 			std::array<std::size_t, 3> touching{};
-			const int  touches = tuning.parting > 0.0f ? Touching(c, touching) : 0;
+			const int  touches = tuning.parting > 0.0f && c.kind != Settings::kHanging ? Touching(c, touching) : 0;
 			if (push.x == 0.0f && push.y == 0.0f && touches == 0) {
 				continue;
 			}
@@ -1709,9 +1932,13 @@ namespace Flora
 				it = bent.erase(it);  // unloaded or replaced: the new 3D stands as loaded
 				continue;
 			}
-			if (root->local.rotate != b.written) {
+			if (root->local.rotate != b.written || (b.hanging && root->local.translate != b.writtenTranslate)) {
 				b.rest = root->local.rotate;  // the game turned it (moved by a script): that's its new rest
 				b.written = b.rest;
+				if (b.hanging) {
+					b.restTranslate = root->local.translate;
+					b.writtenTranslate = b.restTranslate;
+				}
 				b.shown = { 1e3f, 1e3f };
 			}
 			SpringGust(b, dt);

@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Arbustos e plantas mais largos que isso não se inclinam, só afastam os galhos pelos quais você passa (requer Afastar galhos).",
   "Big trees part low branches": "Árvores grandes afastam galhos baixos",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Árvores acima do limite ainda movem os galhos pelos quais você passa, sem se inclinar (requer Afastar galhos).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Cada objeto verificado e pelo que foi tomado, e as primeiras plantas dobradas, em Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Cada objeto verificado e pelo que foi tomado, e as primeiras plantas dobradas, em Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.",
+  "Hanging vines and roots": "Cipós e raízes pendentes",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Musgo, cipós e raízes pendentes. Balançam de onde pendem, afastando-se de quem passa roçando, e voltam oscilando.",
+  "Play sounds": "Tocar sons",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Folhas farfalhando e galhos estalando quando alguém atravessa as plantas. Desligado: o mod não faz nenhum som.",
+  "Ivy on walls": "Hera nas paredes",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Hera e cipós planos que crescem nas paredes. As folhas se erguem da parede onde alguém passa roçando e depois voltam a assentar."
 }

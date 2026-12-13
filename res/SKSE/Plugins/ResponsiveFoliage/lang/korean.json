@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "이보다 넓은 덤불과 식물은 기울지 않고 지나가는 가지만 가릅니다('가지 가르기' 필요).",
   "Big trees part low branches": "큰 나무도 낮은 가지 가르기",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "한도보다 큰 나무도 기울지 않고 지나가는 가지는 움직입니다('가지 가르기' 필요).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "검사한 모든 오브젝트와 판정 결과, 처음 휜 식물을 Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log에 기록합니다."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "검사한 모든 오브젝트와 판정 결과, 처음 휜 식물을 Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log에 기록합니다.",
+  "Hanging vines and roots": "늘어진 덩굴과 뿌리",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "늘어진 이끼, 덩굴, 뿌리. 스치는 이에게서 멀어지도록 매달린 곳에서 흔들리고, 흔들리며 돌아옵니다.",
+  "Play sounds": "소리 재생",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "누군가 식물 사이를 지나갈 때 나뭇잎 바스락 소리와 나뭇가지 부러지는 소리. 끔: 모드가 아무 소리도 내지 않습니다.",
+  "Ivy on walls": "벽의 담쟁이",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "벽에 자라는 담쟁이와 납작한 덩굴. 누군가 스치는 곳에서 잎이 벽에서 들렸다가 다시 내려앉습니다."
 }

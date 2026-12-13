@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Breitere Büsche und Pflanzen neigen sich nicht, sie teilen nur die Zweige, durch die du gehst (braucht Zweige teilen).",
   "Big trees part low branches": "Große Bäume teilen tiefe Zweige",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Bäume über dem Limit bewegen trotzdem die Zweige, durch die du gehst, ohne sich zu neigen (braucht Zweige teilen).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Jedes geprüfte Objekt und wofür es gehalten wurde sowie die ersten gebogenen Pflanzen, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Jedes geprüfte Objekt und wofür es gehalten wurde sowie die ersten gebogenen Pflanzen, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.",
+  "Hanging vines and roots": "Hängende Ranken und Wurzeln",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Hängendes Moos, Ranken und Wurzeln. Sie schwingen von ihrem Aufhängepunkt weg von dem, der sie streift, und pendeln zurück.",
+  "Play sounds": "Geräusche abspielen",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Blätterrascheln und knackende Äste, wenn jemand durch Pflanzen geht. Aus: Die Mod macht gar keine Geräusche.",
+  "Ivy on walls": "Efeu an Wänden",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Efeu und flache Ranken an Wänden. Ihre Blätter heben sich von der Wand, wo jemand sie streift, und legen sich wieder an."
 }

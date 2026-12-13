@@ -9,7 +9,7 @@ namespace Settings
 		using json = nlohmann::json;
 
 		constexpr int kVersion = 1;
-		constexpr std::array<const char*, kKinds> kKindKeys{ "bushes", "trees", "plants", "harvestable", "other" };
+		constexpr std::array<const char*, kKinds> kKindKeys{ "bushes", "trees", "plants", "harvestable", "other", "hanging", "ivy" };
 
 		Values                     values;
 		Values                     saved;
@@ -39,6 +39,7 @@ namespace Settings
 			a_fn("particleLife", a_v.particleLife);
 			a_fn("particleSize", a_v.particleSize);
 			a_fn("snow", a_v.snow);
+			a_fn("sounds", a_v.sounds);
 			a_fn("leafSounds", a_v.leafSounds);
 			a_fn("branchSounds", a_v.branchSounds);
 			a_fn("reach", a_v.reach);

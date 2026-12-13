@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Кущі та рослини, ширші за це, не нахиляються, а лише розсувають гілки, крізь які ви йдете (потрібне «Розсування гілок»).",
   "Big trees part low branches": "Великі дерева розсувають нижні гілки",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Дерева понад межу все одно розсувають гілки, крізь які ви йдете, не нахиляючись (потрібне «Розсування гілок»).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Кожен перевірений об'єкт і чим його визнано, а також перші зігнуті рослини — у Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Кожен перевірений об'єкт і чим його визнано, а також перші зігнуті рослини — у Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.",
+  "Hanging vines and roots": "Звисаючі лози та коріння",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Звисаючий мох, лози та коріння. Вони гойдаються від точки підвісу вбік від того, хто їх зачепив, і повертаються, похитуючись.",
+  "Play sounds": "Відтворювати звуки",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Шелест листя й тріск гілок, коли хтось проходить крізь рослини. Вимк.: мод не видає жодних звуків.",
+  "Ivy on walls": "Плющ на стінах",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Плющ і пласкі лози на стінах. Їхнє листя відходить від стіни там, де хтось його зачепив, і лягає назад."
 }

@@ -11,7 +11,21 @@ namespace Branches
 		using RE::BSGraphics::Vertex;
 
 		constexpr int           kRetireFrames = 8;       // frames a replaced buffer lives on (render work may still use it)
-		constexpr float         kBendEase = 0.06f;   // seconds a branch takes to follow a new push (about 2/3 of the way)
+		constexpr float         kBendEase = 0.06f;   // seconds the point where a body pushes a branch takes to follow it
+		// a branch is a spring with some weight: held by a body it eases into the push and lags a little; let go, it
+		// swings back past where it grew, a few times less each, and settles (longer branches swing slower)
+		constexpr float         kHeldSpeed = 11.0f;     // rad/s while held
+		constexpr float         kHeldDamping = 0.85f;   // (a touch under critical: no bounce while held)
+		constexpr float         kFreeHertz = 1.6f;      // let go: swings per second of a branch kFreeLength long
+		constexpr float         kFreeLength = 100.0f;   // (root units)
+		constexpr float         kFreeDamping = 0.2f;    // (0.2: swings back about half way past)
+		// small pieces that turn on their own (blades, loose leaves): lighter, the same kind of spring
+		constexpr float         kPieceHeldSpeed = 13.0f;
+		constexpr float         kPieceFreeHertz = 2.2f;
+		constexpr float         kPieceFreeDamping = 0.25f;
+		constexpr float         kSpringStep = 1.0f / 120.0f;  // seconds per spring step (stable at any frame rate)
+		constexpr float         kMinStep = 0.08f;       // world units: smaller changes of the shape aren't uploaded (TAA)
+		constexpr float         kDrag = 0.65f;          // how much a branch is carried along the way the body walks
 		constexpr float         kKeepSide = 0.35f;   // how much the side a branch bent to last time counts
 		constexpr std::uint32_t kMaxVertices = 0xFFFF;    // every 16-bit indexed mesh (berry meshes can be 46k)
 		constexpr std::size_t   kMaxMeshes = 16;         // per plant
@@ -19,8 +33,15 @@ namespace Branches
 		constexpr float         kRigidSize = 40.0f;  // pieces up to this radius (model units) move as one
 		constexpr float         kMaxBend = 1.13f;    // ~65 degrees: the most a stem bends over
 		constexpr float         kHubShare = 0.1f;    // big pieces: the part this close to their root (share of length) stays
+		constexpr float         kTrunkTall = 250.0f;   // bark this tall and upright is a piece of the trunk (big trees cut it in two or more)
+		constexpr float         kTrunkUpright = 2.5f;  // ...upright: this many times taller than wide
+		constexpr float         kStiffLength = 250.0f;  // bark this long and this thick where it grows out (radius) is a bough no body bends
+		constexpr float         kStiffRadius = 4.5f;
+		constexpr float         kWallLift = 0.7f;    // ~40 degrees: the most an ivy leaf lifts off its wall
+		constexpr float         kWallSwing = 0.35f;  // ~20 degrees: and swings along it
 		constexpr float         kBarkReach = 14.0f;  // leaves this close to a bark branch's surface move with it (root units)
 		constexpr float         kStemReach = 12.0f;  // pieces this close to a stem's surface move with it
+		constexpr float         kFarReach = 40.0f;   // then: pieces hanging in the air this close to a branch move with it
 
 		// falling bits: copies of small pieces (a leaf, a petal), drawn by a copy of the plant's mesh (the plant keeps them)
 		constexpr std::uint32_t kSlots = 6;        // bits in the air per mesh
@@ -37,16 +58,20 @@ namespace Branches
 			std::uint32_t             posOffset{ 0 };
 			bool                      full{ false };  // float positions, else half floats
 			bool                      woody{ false };  // a bark mesh: trunks stay, branches swing at the trunk
+			std::uint32_t             upperTrunks{ 0 };  // bark: trunk pieces above the ground (they stay too)
 			std::uint64_t             check{ 0 };     // the first bytes, to notice a different model at the same address
 			std::vector<RE::NiPoint3> pos;
 			float                     zmin{ 0.0f };
 			float                     span{ 0.0f };
 			RE::NiBound               bound{};  // of the positions
+			float                     unit{ 1.0f };  // model units per unit of this mesh (scaled shapes: Blubbo's trees are 65)
+			RE::NiPoint2              wallNormal{ 1.0f, 0.0f };  // the flattest horizontal direction (ivy: across its wall)
 			// connected pieces (a leaf card, a petal, a stem, a branch with its twigs)
 			struct Piece
 			{
 				RE::NiPoint3               centroid;
 				RE::NiPoint3               anchor;  // lowest vertex: where a small piece hangs on its stem
+				RE::NiPoint3               top;     // highest vertex: where an ivy leaf hangs on the wall
 				float                      weight{ 0.0f };
 				float                      radius{ 0.0f };
 				bool                       fixed{ false };  // a trunk standing on the ground: never moves
@@ -145,6 +170,11 @@ namespace Branches
 			std::vector<std::int32_t>       follow;    // per piece: the plant limb it moves with, -1 = its own way
 			std::uint32_t                   limbBase{ 0 };  // its limbs' first index in the plant's list
 			std::vector<RE::NiPoint3>       shape;     // the bent positions (before the wind bones move them)
+			std::vector<RE::NiPoint2>       tilt;      // per piece turning on its own: drawn tilt (direction * angle)
+			std::vector<RE::NiPoint2>       tiltSpin;  // and how fast it changes (per second)
+			float                           wallSide{ 0.0f };  // ivy: which side of it the open air is (+-1 along wallNormal)
+			bool                            tilting{ false };  // some piece still tilted or swinging
+			std::vector<RE::NiPoint3>       drawnShape;  // the shape in the buffer now
 
 			// skinned (animated) plants: the game's mesh is hidden, a copy of it is shown and deformed instead; the
 			// copy follows the plant's own bones (wind sway, Dynamic Wind) on the CPU, so it never stops swaying
@@ -404,9 +434,9 @@ namespace Branches
 		}
 
 		// height over which the planted base turns free: 45% of the plant, at most 120 (tall trees' low branches move fully)
-		float Ramp(float a_span)
+		float Ramp(float a_span, float a_u)
 		{
-			return std::max(std::min(a_span * 0.45f, 120.0f), 1.0f);
+			return std::max(std::min(a_span * 0.45f, 120.0f * a_u), a_u);
 		}
 
 		// splits the mesh into connected pieces (shared indices or the same position, so UV seams don't split a leaf),
@@ -414,6 +444,7 @@ namespace Branches
 		void FindPieces(MeshData& a_data)
 		{
 			const std::uint32_t n = a_data.count;
+			const float         u = 1.0f / a_data.unit;  // sizes below are model units: in this mesh's own units
 			const auto&         idx = a_data.indices;
 			const auto&         pos = a_data.pos;
 			a_data.piece.assign(n, kNone);
@@ -461,9 +492,13 @@ namespace Branches
 				RE::NiPoint3  lo{ FLT_MAX, FLT_MAX, FLT_MAX };
 				RE::NiPoint3  hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 				std::uint32_t lowest = piece.verts.front();
+				std::uint32_t highest = piece.verts.front();
 				for (const auto v : piece.verts) {
 					const auto& p = pos[v];
 					sum += p;
+					if (p.z > pos[highest].z) {
+						highest = v;
+					}
 					lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
 					hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
 					if (p.z < pos[lowest].z) {
@@ -472,8 +507,9 @@ namespace Branches
 				}
 				piece.centroid = sum / static_cast<float>(piece.verts.size());
 				piece.anchor = pos[lowest];
+				piece.top = pos[highest];
 				piece.radius = (hi - lo).Length() * 0.5f;
-				piece.weight = a_data.span > 1.0f ? Smooth(0.0f, 1.0f, (piece.centroid.z - a_data.zmin) / Ramp(a_data.span)) : 1.0f;
+				piece.weight = a_data.span > 1.0f ? Smooth(0.0f, 1.0f, (piece.centroid.z - a_data.zmin) / Ramp(a_data.span, u)) : 1.0f;
 				lowZ[j] = lo.z;
 			}
 
@@ -499,7 +535,7 @@ namespace Branches
 			if (a_data.woody) {
 				// bark: pieces standing on the ground are trunks and stay; every other piece is a branch, bending from
 				// its vertex nearest a trunk (where it grows out of it)
-				const float               ground = a_data.zmin + std::max(8.0f, a_data.span * 0.06f);
+				const float               ground = a_data.zmin + std::max(8.0f * u, a_data.span * 0.06f);
 				std::vector<std::uint32_t> trunkVerts;
 				for (std::size_t j = 0; j < a_data.pieces.size(); ++j) {
 					auto& piece = a_data.pieces[j];
@@ -509,13 +545,11 @@ namespace Branches
 						trunkVerts.insert(trunkVerts.end(), piece.verts.begin(), piece.verts.end());
 					}
 				}
-				for (auto& piece : a_data.pieces) {
-					if (piece.fixed) {
-						continue;
-					}
-					RE::NiPoint3 pivot = piece.anchor;
+				// where a piece grows out of the trunk: its vertex nearest a trunk vertex
+				auto pivotOf = [&](const MeshData::Piece& a_piece) {
+					RE::NiPoint3 pivot = a_piece.anchor;
 					float        best = FLT_MAX;
-					for (const auto v : piece.verts) {
+					for (const auto v : a_piece.verts) {
 						for (const auto t : trunkVerts) {
 							if (const float d = (pos[t] - pos[v]).SqrLength(); d < best) {
 								best = d;
@@ -523,7 +557,82 @@ namespace Branches
 							}
 						}
 					}
-					addLimb(std::vector<std::uint32_t>(piece.verts), pivot, true);
+					return pivot;
+				};
+				// Trunk above the ground: big trees often cut their trunk in two or more pieces, and the upper one would
+				// be a "branch" carrying the whole crown (the tree bent over from its foot when touched). Tall upright
+				// pieces and long thick boughs stay like the trunk; only thinner branches bend.
+				auto stiff = [&](const MeshData::Piece& a_piece) {
+					if (a_piece.radius * 2.0f < std::min(kTrunkTall, kStiffLength) * u) {
+						return false;  // too small to be either
+					}
+					RE::NiPoint3 lo{ FLT_MAX, FLT_MAX, FLT_MAX };
+					RE::NiPoint3 hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+					for (const auto v : a_piece.verts) {
+						const auto& p = pos[v];
+						lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
+						hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+					}
+					const float tall = hi.z - lo.z;
+					const float wide = std::sqrt((hi.x - lo.x) * (hi.x - lo.x) + (hi.y - lo.y) * (hi.y - lo.y));
+					if (tall >= kTrunkTall * u && tall >= kTrunkUpright * wide) {
+						return true;
+					}
+					// thickness where it grows out: the median distance from its axis over the first part of its length
+					const auto   pivot = pivotOf(a_piece);
+					RE::NiPoint3 tip = pivot;
+					for (const auto v : a_piece.verts) {
+						if ((pos[v] - pivot).SqrLength() > (tip - pivot).SqrLength()) {
+							tip = pos[v];
+						}
+					}
+					const float length = tip.GetDistance(pivot);
+					if (length < kStiffLength * u) {
+						return false;
+					}
+					const auto                axis = (tip - pivot) / length;
+					const float               band = std::max(15.0f * u, length * 0.12f);
+					std::vector<RE::NiPoint3> base;
+					RE::NiPoint3              center;
+					for (const auto v : a_piece.verts) {
+						if (const float a = (pos[v] - pivot).Dot(axis); a >= 0.0f && a <= band) {
+							base.push_back(pos[v]);
+							center += pos[v];
+						}
+					}
+					if (base.size() < 3) {
+						return false;
+					}
+					center /= static_cast<float>(base.size());
+					std::vector<float> radii;
+					radii.reserve(base.size());
+					for (const auto& p : base) {
+						const auto  r = p - center;
+						const float a = r.Dot(axis);
+						radii.push_back(std::sqrt(std::max(0.0f, r.SqrLength() - a * a)));
+					}
+					const auto mid = radii.begin() + static_cast<std::ptrdiff_t>(radii.size() / 2);
+					std::nth_element(radii.begin(), mid, radii.end());
+					return *mid >= kStiffRadius * u;
+				};
+				std::vector<std::size_t> upper;
+				for (std::size_t j = 0; j < a_data.pieces.size(); ++j) {
+					if (!a_data.pieces[j].fixed && stiff(a_data.pieces[j])) {
+						upper.push_back(j);
+					}
+				}
+				for (const auto j : upper) {
+					auto& piece = a_data.pieces[j];
+					piece.fixed = true;
+					piece.big = false;
+					trunkVerts.insert(trunkVerts.end(), piece.verts.begin(), piece.verts.end());
+				}
+				a_data.upperTrunks = static_cast<std::uint32_t>(upper.size());
+				for (auto& piece : a_data.pieces) {
+					if (piece.fixed) {
+						continue;
+					}
+					addLimb(std::vector<std::uint32_t>(piece.verts), pivotOf(piece), true);
 				}
 				return;  // no bark bits
 			}
@@ -535,7 +644,7 @@ namespace Branches
 			std::vector<char>  hub(n, 0);
 			bool               anyBig = false;
 			for (auto& piece : a_data.pieces) {
-				if (piece.radius <= kRigidSize) {
+				if (piece.radius <= kRigidSize * u) {
 					continue;
 				}
 				piece.big = true;
@@ -551,7 +660,7 @@ namespace Branches
 					reach[v] = pos[v].GetDistance(pos[root]);
 					longest = std::max(longest, reach[v]);
 				}
-				const float hubRadius = std::max(6.0f, longest * kHubShare);
+				const float hubRadius = std::max(6.0f * u, longest * kHubShare);
 				for (const auto v : piece.verts) {
 					hub[v] = reach[v] <= hubRadius ? 1 : 0;
 				}
@@ -591,7 +700,7 @@ namespace Branches
 			}
 			for (std::uint32_t p = 0; p < a_data.pieces.size(); ++p) {
 				const auto& piece = a_data.pieces[p];
-				if (piece.big || piece.radius > kChipSize || piece.weight < 0.3f || piece.verts.size() < 3 || piece.verts.size() > kChipVerts) {
+				if (piece.big || piece.radius > kChipSize * u || piece.weight < 0.3f || piece.verts.size() < 3 || piece.verts.size() > kChipVerts) {
 					continue;
 				}
 				if (tris[p] < 1 || tris[p] > kChipTris) {
@@ -753,20 +862,39 @@ namespace Branches
 			data->woody = a_woody;
 			data->check = check;
 			data->pos = std::move(pos);
-			float        zmin = FLT_MAX;
-			float        zmax = -FLT_MAX;
+			// bounds, and the horizontal spread (for the direction the mesh is thinnest along: across the wall for ivy)
 			RE::NiPoint3 lo{ FLT_MAX, FLT_MAX, FLT_MAX };
 			RE::NiPoint3 hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+			double       sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0, sxy = 0.0;
 			for (const auto& p : data->pos) {
-				zmin = std::min(zmin, p.z);
-				zmax = std::max(zmax, p.z);
 				lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
 				hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+				sx += p.x;
+				sy += p.y;
+				sxx += static_cast<double>(p.x) * p.x;
+				syy += static_cast<double>(p.y) * p.y;
+				sxy += static_cast<double>(p.x) * p.y;
 			}
 			data->bound.center = (lo + hi) * 0.5f;
 			data->bound.radius = (hi - lo).Length() * 0.5f;
-			const float span = zmax - zmin;
-			data->zmin = zmin;
+			// the scale from this shape up to the plant's root (the reference's own node, which holds the reference)
+			for (const RE::NiAVObject* node = a_geometry; node && !node->GetUserData(); node = node->parent) {
+				data->unit *= node->local.scale;
+			}
+			if (!std::isfinite(data->unit) || data->unit < 0.01f || data->unit > 1000.0f) {
+				data->unit = 1.0f;
+			}
+			{
+				const double k = 1.0 / std::max(static_cast<double>(data->pos.size()), 1.0);
+				const double cxx = sxx * k - sx * k * sx * k;
+				const double cyy = syy * k - sy * k * sy * k;
+				const double cxy = sxy * k - sx * k * sy * k;
+				// eigenvector of the smaller eigenvalue of [[cxx cxy] [cxy cyy]]
+				const double angle = 0.5 * std::atan2(2.0 * cxy, cxx - cyy);  // direction of the larger spread
+				data->wallNormal = { static_cast<float>(-std::sin(angle)), static_cast<float>(std::cos(angle)) };
+			}
+			const float span = hi.z - lo.z;
+			data->zmin = lo.z;
 			data->span = span;
 			if (bestIndices != SIZE_MAX) {
 				data->indices = a_indices[bestIndices];
@@ -778,7 +906,7 @@ namespace Branches
 				const auto trunks = std::ranges::count_if(data->pieces, [](const MeshData::Piece& a_p) { return a_p.fixed; });
 				logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions; {} pieces ({} big, made of {} limbs), {} can fall off{}",
 					a_geometry->name.c_str(), a_count, stride, full ? "float" : "half float", data->pieces.size(), big, data->limbs.size(),
-					data->chips.size(), a_woody ? std::format("; bark: {} trunk pieces stay, {} branches bend", trunks, data->limbs.size()) : "");
+					data->chips.size(), a_woody ? std::format("; bark: {} trunk pieces stay ({} of them above the ground), {} branches bend", trunks, data->upperTrunks, data->limbs.size()) : "");
 			}
 			cache[a_raw] = { data, frame };
 			return data;
@@ -1671,6 +1799,7 @@ namespace Branches
 			float        theta{ 0.0f };  // full angle, from lc on out
 			float        lc{ 1.0f };     // distance from the pivot where the push is: the limb curves up to it
 			bool         moved{ false };
+			RE::NiPoint3 spin;           // what is drawn: how fast the bend changes (turn vector per second)
 		};
 
 		// the angle grows from 0 at the pivot to the full bend where the body pushes, then stays: the limb curves
@@ -1761,13 +1890,13 @@ namespace Branches
 			};
 			// what the piece touches: the id of the grid point nearest to any of its vertices (within the cell size),
 			// ids a_skip says no to left out; -1 if nothing
-			auto nearest = [&](const Grid& a_g, const Mesh& a_mesh, const MeshData::Piece& a_piece, auto&& a_skip) {
+			auto nearest = [&](const Grid& a_g, const Mesh& a_mesh, const MeshData::Piece& a_piece, auto&& a_skip, std::size_t a_samples = 48) {
 				if (a_g.cells.empty()) {
 					return -1;
 				}
 				float             best = a_g.cell * a_g.cell;
 				std::int32_t      id = -1;
-				const std::size_t step = std::max<std::size_t>(1, a_piece.verts.size() / 48);
+				const std::size_t step = std::max<std::size_t>(1, a_piece.verts.size() / a_samples);
 				for (std::size_t i = 0; i < a_piece.verts.size(); i += step) {
 					const auto p = a_mesh.local * a_mesh.data->pos[a_piece.verts[i]];
 					for (int dx = -1; dx <= 1; ++dx) {
@@ -1788,6 +1917,22 @@ namespace Branches
 					}
 				}
 				return id;
+			};
+
+			// a coarse grid for the wider search: a_from's points, one per id per 8 unit cube (the fine grids hold a point
+			// every 4 units along every edge: in cells this big, a big tree would make the search slow)
+			auto thinInto = [&](const Grid& a_from, Grid& a_to) {
+				std::unordered_set<std::uint64_t> seen;
+				for (const auto& [key, points] : a_from.cells) {
+					for (const auto& point : points) {
+						const auto q = [](float v) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(v / 8.0f)) & 0xFFFF); };
+						const std::uint64_t voxel = q(point.second.x) | (q(point.second.y) << 16) | (q(point.second.z) << 32) |
+						                            (static_cast<std::uint64_t>(static_cast<std::uint16_t>(point.first)) << 48);
+						if (seen.insert(voxel).second) {
+							a_to.cells[cellOf(a_to, point.second, 0, 0, 0)].push_back(point);
+						}
+					}
+				}
 			};
 
 			// the plant's foot (root space): big pieces starting there are stems; others hang on something
@@ -1844,6 +1989,30 @@ namespace Branches
 					parent[own] = std::max(nearest(bark, mesh, piece, [&](std::int32_t a_id) { return a_id == own || a_id == kStays; }), -1);
 				}
 			}
+			// twigs not touching anything (a gap in the model): the nearest branch or trunk a little farther decides
+			Grid barkFar;
+			barkFar.cell = kFarReach;
+			bool barkFarFilled = false;
+			for (auto& mesh : a_meshes) {
+				const auto& data = *mesh.data;
+				if (!data.woody) {
+					continue;
+				}
+				for (const auto& piece : data.pieces) {
+					if (piece.fixed || data.limbOf[piece.verts.front()] == kNone) {
+						continue;
+					}
+					const auto own = static_cast<std::int32_t>(mesh.limbBase + data.limbOf[piece.verts.front()]);
+					if (parent[own] >= 0 || nearest(bark, mesh, piece, [](std::int32_t a_id) { return a_id != kStays; }) == kStays) {
+						continue;
+					}
+					if (!barkFarFilled) {
+						thinInto(bark, barkFar);
+						barkFarFilled = true;
+					}
+					parent[own] = std::max(nearest(barkFar, mesh, piece, [&](std::int32_t a_id) { return a_id == own; }, 16), -1);  // a trunk: stays -1
+				}
+			}
 			auto rootOf = [&](std::int32_t a_id) {
 				for (int i = 0; i < 64 && a_id >= 0 && parent[a_id] >= 0; ++i) {
 					a_id = parent[a_id];
@@ -1892,6 +2061,40 @@ namespace Branches
 						mesh.follow[j] = std::max(nearest(stems, mesh, mesh.data->pieces[j], keepAll), -1);
 					}
 				}
+			}
+
+			// 3. leaves and twig cards still on their own but hanging in the air (not growing from the ground): they
+			// grow on something a little farther, the nearest branch or arm within kFarReach (else they'd stay behind
+			// while their branch moves away)
+			int  farLinked = 0;
+			Grid farGrid;
+			farGrid.cell = kFarReach;
+			bool farFilled = false;
+			for (std::uint32_t m = 0; m < a_meshes.size(); ++m) {
+				auto&       mesh = a_meshes[m];
+				const auto& data = *mesh.data;
+				if (data.woody) {
+					continue;
+				}
+				for (std::size_t j = 0; j < data.pieces.size(); ++j) {
+					const auto& piece = data.pieces[j];
+					if (mesh.follow[j] >= 0 || piece.fixed || grounded(m, j)) {
+						continue;
+					}
+					if (!farFilled) {
+						thinInto(bark, farGrid);
+						thinInto(stems, farGrid);
+						farFilled = true;
+					}
+					const auto id = nearest(farGrid, mesh, piece, keepAll, 16);
+					if (id >= 0) {
+						mesh.follow[j] = rootOf(id);
+						++farLinked;
+					}
+				}
+			}
+			if (farLinked > 0) {
+				logs::debug("branches: {} leaf pieces a little away from their branch now move with it", farLinked);
 			}
 
 			// what pushes a limb: its own vertices and those of the leaves on it (they are what a body walks into)
@@ -1964,6 +2167,7 @@ namespace Branches
 		std::vector<Bend>         bends;    // per limb, root space: what is drawn (eases toward targets)
 		std::vector<Bend>         targets;  // per limb: where the bodies push it now
 		bool                      settling{ false };
+		bool                      wall{ false };  // ivy on a wall: leaves lift off it about their top
 		std::vector<float>        lastKey;
 		float                     sinceUpload{ 1.0f };  // seconds since its buffers were last replaced
 	};
@@ -1980,7 +2184,7 @@ namespace Branches
 		delete a_plant;
 	}
 
-	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits)
+	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall)
 	{
 		auto* const root = a_root ? a_root->AsNode() : nullptr;
 		if (!root || !Device()) {
@@ -1989,6 +2193,7 @@ namespace Branches
 		PlantPtr plant(new Plant);
 		++attached;  // the deleter takes it back
 		plant->root = RE::NiPointer<RE::NiNode>(root);
+		plant->wall = a_wall;
 		plant->meshes.reserve(kMaxMeshes);
 
 		// first the list (our copies are added under the root while we go); what isn't used goes to the log once per model
@@ -2244,14 +2449,14 @@ namespace Branches
 				const float dist = std::sqrt(d2);
 				float       ux = dist > 0.01f ? dx / dist : 1.0f;
 				float       uy = dist > 0.01f ? dy / dist : 0.0f;
-				ux += l.dragX * 0.5f;
-				uy += l.dragY * 0.5f;
+				ux += l.dragX * kDrag;
+				uy += l.dragY * kDrag;
 				const float ul = std::sqrt(ux * ux + uy * uy);
 				if (ul < 1e-3f) {
 					continue;
 				}
 				const float t = (l.reach - dist) / l.reach;
-				const float fade = a_p.z > l.top ? 1.0f - (a_p.z - l.top) / 30.0f : 1.0f;
+				const float fade = (1.0f - Smooth(l.top, l.top + 30.0f, a_p.z)) * Smooth(l.z - 40.0f, l.z - 15.0f, a_p.z);  // soft above the head and below the feet
 				const float k = l.radius * t * std::sqrt(t) * l.amount * a_w * fade;
 				o.x += ux / ul * k;
 				o.y += uy / ul * k;
@@ -2265,7 +2470,7 @@ namespace Branches
 
 		// 1. every limb's bend: the least turn about its pivot that gets each of its points out of the way (the
 		// strongest one decides), the axis averaged over the points that want it most
-		if (moved) {
+		if (moved && !a_plant.wall) {
 			auto& bends = a_plant.targets;
 			const std::vector<Bend> before = std::move(bends);
 			bends.assign(a_plant.limbs.size(), {});
@@ -2359,24 +2564,46 @@ namespace Branches
 			}
 		}
 
-		// what is drawn eases toward the targets (turn vectors blended): small steps and noise in where the bodies are
-		// never shake the branches
+		// what is drawn follows the targets as a spring (turn vectors): held by a body, closely and smoothly (small
+		// steps and noise in where the bodies are never shake the branches); let go, it whips back and swings out
 		const bool bendsChanged = moved || settling;
+		bool       anyBend = false;
 		if (bendsChanged) {
 			const float blend = 1.0f - std::exp(-a_dt / kBendEase);
 			bool        more = false;
 			a_plant.bends.resize(a_plant.targets.size());
+			const int   steps = std::clamp(static_cast<int>(std::ceil(a_dt / kSpringStep)), 1, 12);
+			const float h = a_dt / static_cast<float>(steps);
 			for (std::size_t li = 0; li < a_plant.targets.size(); ++li) {
 				auto&       s = a_plant.bends[li];
 				const auto& t = a_plant.targets[li];
-				const auto  vs = s.moved ? s.axis * s.theta : RE::NiPoint3{};
+				auto        v = s.moved ? s.axis * s.theta : RE::NiPoint3{};
 				const auto  vt = t.moved ? t.axis * t.theta : RE::NiPoint3{};
-				const auto  v = vs + (vt - vs) * blend;
 				if (t.moved) {
 					s.lc = s.moved ? s.lc + (t.lc - s.lc) * blend : t.lc;
 					s.pivot = t.pivot;
 				}
-				const float theta = v.Length();
+				float speed = kHeldSpeed;
+				float damping = kHeldDamping;
+				if (!t.moved) {
+					speed = 6.2832f * std::clamp(kFreeHertz * std::sqrt(kFreeLength / std::max(s.lc, 5.0f)), 1.2f, 4.5f);
+					damping = kFreeDamping;
+				}
+				for (int i = 0; i < steps; ++i) {
+					s.spin += ((vt - v) * (speed * speed) - s.spin * (2.0f * damping * speed)) * h;
+					v += s.spin * h;
+				}
+				float theta = v.Length();
+				if (theta > kMaxBend) {
+					v *= kMaxBend / theta;
+					theta = kMaxBend;
+				}
+				const bool still = (v - vt).Length() < 4e-4f && s.spin.Length() < 6e-3f;
+				if (still && !t.moved) {
+					v = {};
+					theta = 0.0f;
+					s.spin = {};
+				}
 				if (theta < 1e-4f) {
 					s.moved = false;
 					s.theta = 0.0f;
@@ -2384,12 +2611,15 @@ namespace Branches
 					s.axis = v / theta;
 					s.theta = theta;
 					s.moved = true;
+					anyBend = true;
 				}
-				if ((v - vt).Length() > 2e-3f || (t.moved && std::abs(s.lc - t.lc) > 0.2f)) {
+				if (!still || (t.moved && std::abs(s.lc - t.lc) > 0.2f)) {
 					more = true;
 				}
 			}
 			a_plant.settling = more;
+		} else {
+			anyBend = std::ranges::any_of(a_plant.bends, [](const Bend& a_b) { return a_b.moved; });
 		}
 
 		for (std::size_t m = 0; m < a_plant.meshes.size(); ++m) {
@@ -2401,7 +2631,7 @@ namespace Branches
 			const auto& loc = locals[m];
 			const bool  meshFlying = std::ranges::any_of(mesh.slots, [](const Bit& a_b) { return a_b.flying || a_b.shown; });
 			const bool  meshSpawning = spawning && mesh.bits && !mesh.bitsFailed;
-			const bool  reshape = bendsChanged && (!loc.empty() || mesh.displaced);
+			const bool  reshape = bendsChanged && (!loc.empty() || anyBend || mesh.tilting || mesh.displaced);
 			if (!reshape && !swayed[m] && !meshFlying && !meshSpawning) {
 				continue;  // this mesh is already drawn as it should be
 			}
@@ -2427,6 +2657,48 @@ namespace Branches
 				return true;
 			};
 
+			// where a piece turning on its own is pushed now: tilt direction * angle
+			auto tiltTarget = [&](std::size_t j) {
+				const auto&  piece = data.pieces[j];
+				RE::NiPoint2 dir;
+				float        sn = 0.0f;
+				float        cs = 1.0f;
+				RE::NiPoint2 tilt{};
+				if (bend(push(m, piece.centroid, piece.weight * a_strength), piece.centroid.z - data.zmin, dir, sn, cs)) {
+					tilt = dir * std::asin(sn);
+				}
+				if (const float gust = gusts[m].angle * gustAt(m, piece.centroid.z) * piece.weight; gust > 1e-5f) {
+					tilt += gusts[m].dir * gust;  // a gust tilts the piece a little more, toward it
+				}
+				const float angle = std::sqrt(tilt.x * tilt.x + tilt.y * tilt.y);
+				return angle > kMaxBend ? tilt * (kMaxBend / angle) : tilt;
+			};
+
+			// ivy on a wall: the open side is where the bodies are (nobody stands inside the wall)
+			if (a_plant.wall && !loc.empty()) {
+				const auto& n = data.wallNormal;
+				const float side = (loc.front().x - data.bound.center.x) * n.x + (loc.front().y - data.bound.center.y) * n.y;
+				if (std::abs(side) > 1e-3f) {
+					mesh.wallSide = side > 0.0f ? 1.0f : -1.0f;
+				}
+			}
+			const RE::NiPoint2 wallOut = data.wallNormal * (mesh.wallSide != 0.0f ? mesh.wallSide : 1.0f);
+			// an ivy leaf brushed: (lift off the wall, swing along it) in radians. Always away from the wall, however
+			// the body pushes; the push along the wall (walking past) swings it sideways
+			auto wallTarget = [&](std::size_t j) {
+				const auto& piece = data.pieces[j];
+				const auto  o = push(m, piece.centroid, a_strength);
+				const float k = std::sqrt(o.x * o.x + o.y * o.y);
+				if (k < 1e-3f) {
+					return RE::NiPoint2{};
+				}
+				const float hang = std::max({ piece.top.z - piece.anchor.z, piece.radius, 8.0f / data.unit });
+				const float along = o.x * -wallOut.y + o.y * wallOut.x;
+				const float lift = std::asin(std::min(k / hang, std::sin(kWallLift)));
+				const float swing = std::asin(std::clamp(along * 0.6f / hang, -std::sin(kWallSwing), std::sin(kWallSwing)));
+				return RE::NiPoint2{ lift, swing };
+			};
+
 			// small pieces turn as one: with the branch or stem they grow on, else around the ground point under
 			// where they hang
 			struct Turn
@@ -2438,7 +2710,23 @@ namespace Branches
 			auto turnOf = [&](std::size_t j) {
 				Turn        turn;
 				const auto& piece = data.pieces[j];
-				if (piece.fixed || piece.big || loc.empty()) {
+				if (a_plant.wall) {
+					// about its top: lifted off the wall (axis along the wall) and swung along it (axis across the wall)
+					if (piece.fixed || j >= mesh.tilt.size()) {
+						return turn;
+					}
+					const auto&        t = mesh.tilt[j];
+					const RE::NiPoint3 v = RE::NiPoint3{ wallOut.y, -wallOut.x, 0.0f } * t.x + RE::NiPoint3{ wallOut.x, wallOut.y, 0.0f } * t.y;
+					const float        angle = v.Length();
+					if (angle < 1e-5f) {
+						return turn;
+					}
+					turn.rotate = AxisAngle(v / angle, angle);
+					turn.pivot = piece.top;
+					turn.moved = true;
+					return turn;
+				}
+				if (piece.fixed || piece.big) {
 					return turn;
 				}
 				if (const auto f = mesh.follow[j]; f >= 0) {
@@ -2455,23 +2743,17 @@ namespace Branches
 					turn.moved = true;
 					return turn;
 				}
-				RE::NiPoint2 dir;
-				float        sn = 0.0f;
-				float        cs = 1.0f;
-				const bool   pushed = bend(push(m, piece.centroid, piece.weight * a_strength), piece.centroid.z - data.zmin, dir, sn, cs);
-				if (const float gust = gusts[m].angle * gustAt(m, piece.centroid.z) * piece.weight; gust > 1e-5f) {
-					// a gust tilts the piece a little more, toward it
-					auto        tilt = (pushed ? dir * std::asin(sn) : RE::NiPoint2{}) + gusts[m].dir * gust;
-					const float angle = std::sqrt(tilt.x * tilt.x + tilt.y * tilt.y);
-					if (angle < 1e-5f) {
-						return turn;
-					}
-					dir = tilt / angle;
-					sn = std::sin(std::min(angle, kMaxBend));
-					cs = std::sqrt(1.0f - sn * sn);
-				} else if (!pushed) {
+				if (j >= mesh.tilt.size()) {
 					return turn;
 				}
+				const auto  tilt = mesh.tilt[j];
+				const float angle = std::sqrt(tilt.x * tilt.x + tilt.y * tilt.y);
+				if (angle < 1e-5f) {
+					return turn;
+				}
+				const auto  dir = tilt / angle;
+				const float sn = std::sin(angle);
+				const float cs = std::cos(angle);
 				// Rodrigues around the axis (-dir.y, dir.x, 0): up tips toward dir
 				const float ax = -dir.y;
 				const float ay = dir.x;
@@ -2491,8 +2773,47 @@ namespace Branches
 				return turn;
 			};
 
+			// the pieces turning on their own follow their push as springs too: they ease into it and, let go, swing
+			// back past upright and settle (never snap)
+			if (reshape && (!loc.empty() || mesh.tilting)) {
+				mesh.tilt.resize(data.pieces.size());
+				mesh.tiltSpin.resize(data.pieces.size());
+				const int   steps = std::clamp(static_cast<int>(std::ceil(a_dt / kSpringStep)), 1, 12);
+				const float h = a_dt / static_cast<float>(steps);
+				const float freeSpeed = 6.2832f * kPieceFreeHertz;
+				bool        tilting = false;
+				for (std::size_t j = 0; j < data.pieces.size(); ++j) {
+					const auto& piece = data.pieces[j];
+					if (piece.fixed || (!a_plant.wall && (piece.big || mesh.follow[j] >= 0))) {
+						continue;
+					}
+					auto&      v = mesh.tilt[j];
+					auto&      w = mesh.tiltSpin[j];
+					const auto target = loc.empty() ? RE::NiPoint2{} : a_plant.wall ? wallTarget(j) : tiltTarget(j);
+					const bool held = target.x * target.x + target.y * target.y > 1e-8f;
+					if (!held && v.x == 0.0f && v.y == 0.0f && w.x == 0.0f && w.y == 0.0f) {
+						continue;  // upright and still
+					}
+					const float speed = held ? kPieceHeldSpeed : freeSpeed;
+					const float damping = held ? kHeldDamping : kPieceFreeDamping;
+					for (int i = 0; i < steps; ++i) {
+						w += ((target - v) * (speed * speed) - w * (2.0f * damping * speed)) * h;
+						v += w * h;
+					}
+					const float dx = v.x - target.x;
+					const float dy = v.y - target.y;
+					if (!held && dx * dx + dy * dy < 1.6e-7f && w.x * w.x + w.y * w.y < 3.6e-5f) {
+						v = {};
+						w = {};
+					} else {
+						tilting = true;
+					}
+				}
+				mesh.tilting = tilting;
+			}
+
 			if (reshape) {
-				if (loc.empty()) {
+				if (loc.empty() && !anyBend && !mesh.tilting) {
 					mesh.shape = data.pos;
 				} else {
 					std::vector<Turn> turns(data.pieces.size());
@@ -2505,6 +2826,12 @@ namespace Branches
 						const auto& piece = data.pieces[j];
 						auto&       out = mesh.shape[i];
 						out = p;
+						if (a_plant.wall) {
+							if (turns[j].moved) {
+								out = turns[j].pivot + turns[j].rotate * (p - turns[j].pivot);
+							}
+							continue;  // ivy leaves only turn as one
+						}
 						// a limb vertex: of the branch the big piece grows on, else of its own limb
 						std::int32_t limb = -1;
 						if (piece.big && mesh.follow[j] >= 0) {
@@ -2521,10 +2848,28 @@ namespace Branches
 						}
 					}
 				}
-				mesh.displaced = !loc.empty();
+				mesh.displaced = !loc.empty() || anyBend || mesh.tilting;
+				if (mesh.tilting) {
+					a_plant.settling = true;  // pieces still swinging back: keep drawing
+				}
 			}
-			if (reshape || swayed[m]) {
+			// a new buffer only when the change shows: the last fractions of a swing (under about a millimetre) would
+			// only make TAA shimmer (no motion vectors for our vertices); the exact rest shape is always drawn
+			bool show = reshape || swayed[m];
+			if (show && !swayed[m] && !meshFlying && !meshSpawning) {
+				const bool atRest = loc.empty() && !anyBend && !mesh.tilting;
+				if (!atRest && mesh.drawnShape.size() == mesh.shape.size()) {
+					const float least = kMinStep * mesh.invScale;
+					bool        shows = false;
+					for (std::size_t i = 0; i < mesh.shape.size() && !shows; ++i) {
+						shows = (mesh.shape[i] - mesh.drawnShape[i]).SqrLength() > least * least;
+					}
+					show = shows;
+				}
+			}
+			if (show) {
 				Draw(mesh);
+				mesh.drawnShape = mesh.shape;
 			}
 
 			if (!mesh.bits || mesh.bitsFailed || (!meshFlying && !meshSpawning)) {
@@ -2687,7 +3032,8 @@ namespace Branches
 
 	bool Busy(const Plant& a_plant)
 	{
-		return std::ranges::any_of(a_plant.meshes, [](const Mesh& a_m) {
+		// branches still swinging back after the bodies let go keep the copy too
+		return a_plant.settling || std::ranges::any_of(a_plant.meshes, [](const Mesh& a_m) {
 			return std::ranges::any_of(a_m.slots, [](const Bit& a_b) { return a_b.flying || a_b.shown; });
 		});
 	}
@@ -2765,8 +3111,8 @@ namespace Branches
 			const auto& rest = m.data->pos;
 			for (std::uint32_t v = start; v < m.data->count && v < rest.size(); v += stride) {
 				const auto& p = rest[v];
-				if (p.z < low || p.z > high) {
-					continue;
+				if (p.z < low || p.z > high || m.data->pieces[m.data->piece[v]].fixed) {
+					continue;  // (a trunk isn't foliage: leaning on it doesn't rustle)
 				}
 				float       dx = p.x - feet.x;
 				float       dy = p.y - feet.y;
@@ -2877,5 +3223,101 @@ namespace Branches
 		a_min = lo;
 		a_max = hi;
 		return true;
+	}
+}
+
+namespace Branches
+{
+	namespace
+	{
+		// terrain textures: rocks, cliffs, mountains, dirt, mud, riverbeds, landscape blends (streams, trims)
+		bool RockTexture(std::string_view a_path)
+		{
+			std::string file(a_path);
+			std::ranges::transform(file, file.begin(), [](unsigned char c) { return static_cast<char>(c == '/' ? '\\' : std::tolower(c)); });
+			constexpr std::array<std::string_view, 18> kWords{ "rock", "cliff", "boulder", "stone", "mountains\\", "mountainslab", "dirt", "rivermud", "\\mud",
+				"gravel", "pebble", "riverbed", "blend\\", "terrain", "rubble", "dungeons\\", "architecture\\", "ruin" };
+			return std::ranges::any_of(kWords, [&](std::string_view a_word) { return file.find(a_word) != std::string::npos; });
+		}
+
+		// models left alone wherever they're used, found by their textures so copies under other mesh paths count too
+		bool SkippedTexture(std::string_view a_path)
+		{
+			std::string file(a_path);
+			std::ranges::transform(file, file.begin(), [](unsigned char c) { return static_cast<char>(c == '/' ? '\\' : std::tolower(c)); });
+			return file.find("witcher_plants_srt\\hedge\\") != std::string::npos;  // Witcherun's (Elrian's) hedges
+		}
+
+		bool RttiIs(const RE::NiAVObject* a_object, std::string_view a_name)
+		{
+			const auto* rtti = a_object ? a_object->GetRTTI() : nullptr;
+			return rtti && rtti->GetName() && std::string_view(rtti->GetName()) == a_name;
+		}
+	}
+
+	Look LookOf(RE::NiAVObject* a_root)
+	{
+		Look look;
+		if (!a_root) {
+			return look;
+		}
+		// the game's own foliage nodes: bushes and plants sit under a BSLeafAnimNode, trees under a BSTreeNode
+		look.sways = RttiIs(a_root, "BSLeafAnimNode") || RttiIs(a_root, "BSTreeNode");
+		if (auto* const asNode = a_root->AsNode()) {
+			for (auto& child : asNode->GetChildren()) {
+				if (child && (RttiIs(child.get(), "BSLeafAnimNode") || RttiIs(child.get(), "BSTreeNode"))) {
+					look.sways = true;
+				}
+			}
+		}
+		double total = 0.0;
+		double rock = 0.0;
+		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) {
+			auto&       runtime = a_geometry->GetGeometryRuntimeData();
+			auto* const property = runtime.shaderProperty.get();
+			if (!property) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			if (netimmerse_cast<RE::BSWaterShaderProperty*>(property)) {
+				look.water = true;
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			const bool windShader = property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim);
+			look.sways = look.sways || windShader;
+			// leaves, needles and grass blades are cut out of their texture (alpha tested); cloth, ropes and solid
+			// props that borrow the wind shader usually aren't
+			if (auto* const alpha = runtime.alphaProperty.get(); alpha && alpha->GetAlphaTesting() && (windShader || look.sways)) {
+				look.leafCards = true;
+			}
+			double count = 0.0;
+			if (a_geometry->GetType() == RE::BSGeometry::Type::kTriShape) {
+				count = static_cast<RE::BSTriShape*>(a_geometry)->GetTrishapeRuntimeData().vertexCount;
+			}
+			if (count <= 0.0) {
+				auto* const skin = runtime.skinInstance.get();
+				auto* const partition = skin ? skin->skinPartition.get() : nullptr;
+				count = partition && partition->vertexCount > 0 ? partition->vertexCount : 300.0;
+			}
+			total += count;
+			auto* const lighting = netimmerse_cast<RE::BSLightingShaderProperty*>(property);
+			auto* const material = lighting ? static_cast<RE::BSLightingShaderMaterialBase*>(lighting->material) : nullptr;
+			const char* path = material && material->textureSet ? material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
+			if (path && RockTexture(path)) {
+				rock += count;
+			}
+			if (path && SkippedTexture(path)) {
+				look.skipped = true;
+			}
+			if (path) {
+				std::string lower(path);
+				std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				if (lower.find("leaf") != std::string::npos || lower.find("leaves") != std::string::npos || lower.find("foliage") != std::string::npos) {
+					look.leaves = true;
+				}
+			}
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+		look.rockShare = total > 0.0 ? static_cast<float>(rock / total) : 0.0f;
+		return look;
 	}
 }

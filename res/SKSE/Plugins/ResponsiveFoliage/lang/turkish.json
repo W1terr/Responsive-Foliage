@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Bundan geniş çalılar ve bitkiler eğilmez, yalnızca içinden geçtiğin dalları aralar (Dal aralama gerekir).",
   "Big trees part low branches": "Büyük ağaçlar alçak dalları aralar",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Sınırdan uzun ağaçlar eğilmeden içinden geçtiğin dalları yine de oynatır (Dal aralama gerekir).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Kontrol edilen her nesne ve ne sanıldığı ile ilk eğilen bitkiler, Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log dosyasında."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Kontrol edilen her nesne ve ne sanıldığı ile ilk eğilen bitkiler, Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log dosyasında.",
+  "Hanging vines and roots": "Sarkan sarmaşıklar ve kökler",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Sarkan yosun, sarmaşık ve kökler. Asılı oldukları yerden, onlara sürtünenden uzağa sallanır ve salınarak geri gelirler.",
+  "Play sounds": "Sesleri çal",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Biri bitkilerin arasından geçerken yaprak hışırtısı ve dal çıtırtısı. Kapalı: mod hiç ses çıkarmaz.",
+  "Ivy on walls": "Duvardaki sarmaşık",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Duvarlarda büyüyen sarmaşık ve düz asmalar. Biri sürtündüğü yerde yaprakları duvardan kalkar ve geri yerleşir."
 }

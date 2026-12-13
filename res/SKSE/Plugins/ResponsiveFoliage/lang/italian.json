@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Cespugli e piante più larghi di così non si inclinano, aprono solo i rami che attraversi (richiede Apertura dei rami).",
   "Big trees part low branches": "Alberi grandi aprono i rami bassi",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Gli alberi oltre il limite muovono comunque i rami che attraversi, senza inclinarsi (richiede Apertura dei rami).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Ogni oggetto controllato e per cosa è stato preso, e le prime piante piegate, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Ogni oggetto controllato e per cosa è stato preso, e le prime piante piegate, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.",
+  "Hanging vines and roots": "Rampicanti e radici pendenti",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Muschio, rampicanti e radici pendenti. Oscillano dal punto in cui pendono, allontanandosi da chi li sfiora, e tornano ondeggiando.",
+  "Play sounds": "Riproduci suoni",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Fruscio di foglie e scricchiolio di rami quando qualcuno attraversa le piante. Disattivato: la mod non emette alcun suono.",
+  "Ivy on walls": "Edera sui muri",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Edera e rampicanti piatti che crescono sui muri. Le foglie si sollevano dal muro dove qualcuno le sfiora e poi si riadagiano."
 }

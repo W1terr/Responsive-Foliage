@@ -32,6 +32,8 @@ namespace Menu
 			"Ferns, flowers, reeds, tall weeds and other small plants.",
 			"Plants you can pick: alchemy plants, wheat, crops.",
 			"Flora the game files call trees that no word above names (modded plants with unusual names).",
+			"Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.",
+			"Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.",
 		};
 
 		// translated label with a fixed ImGui id (it must not change with the language)
@@ -240,6 +242,7 @@ namespace Menu
 
 			if (Section("Sounds")) {
 				if (BeginGrid("sounds")) {
+					Box("Play sounds", &s.sounds, "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.");
 					Slider("Leaf rustle", &s.leafSounds, 0.0f, 1.0f, "%.2f",
 						"Volume of the leaves rustling when someone walks through a plant (only while leaves really touch the body). 0: off.");
 					Slider("Branch cracks", &s.branchSounds, 0.0f, 1.0f, "%.2f", "Volume of the twigs cracking now and then in bushes and young trees. 0: off.");

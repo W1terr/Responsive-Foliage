@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Krzewy i rośliny szersze niż ta wartość nie pochylają się, tylko rozchylają gałęzie, przez które przechodzisz (wymaga Rozchylania gałęzi).",
   "Big trees part low branches": "Duże drzewa rozchylają niskie gałęzie",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Drzewa ponad limit nadal poruszają gałęziami, przez które przechodzisz, bez pochylania (wymaga Rozchylania gałęzi).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Każdy sprawdzony obiekt i za co został uznany oraz pierwsze ugięte rośliny, w Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Każdy sprawdzony obiekt i za co został uznany oraz pierwsze ugięte rośliny, w Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.",
+  "Hanging vines and roots": "Zwisające pnącza i korzenie",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Zwisający mech, pnącza i korzenie. Kołyszą się od miejsca zawieszenia, odsuwając się od tego, kto je muśnie, i wracają, bujając się.",
+  "Play sounds": "Odtwarzaj dźwięki",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Szelest liści i trzask gałęzi, gdy ktoś idzie przez rośliny. Wyłączone: mod nie wydaje żadnych dźwięków.",
+  "Ivy on walls": "Bluszcz na ścianach",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Bluszcz i płaskie pnącza rosnące na ścianach. Ich liście odchylają się od ściany tam, gdzie ktoś je muśnie, i opadają z powrotem."
 }

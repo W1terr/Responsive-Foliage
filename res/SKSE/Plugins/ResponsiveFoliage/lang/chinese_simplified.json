@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "宽于此值的灌木和植物不会倾斜,只会拨开你穿过的枝叶(需要「拨开枝叶」)。",
   "Big trees part low branches": "大树拨开低处枝叶",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "超过上限的树木仍会移动你穿过的枝叶,但不会倾斜(需要「拨开枝叶」)。",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "每个检查过的对象及其判定结果,以及最先弯曲的植物,记录在 Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log。"
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "每个检查过的对象及其判定结果,以及最先弯曲的植物,记录在 Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log。",
+  "Hanging vines and roots": "垂挂的藤蔓与树根",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "垂挂的苔藓、藤蔓与树根。它们会从悬挂处向远离擦过者的方向摆动,再摇晃着回来。",
+  "Play sounds": "播放音效",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "有人穿过植物时的树叶沙沙声与树枝断裂声。关闭:此模组完全不发出声音。",
+  "Ivy on walls": "墙上的常春藤",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "长在墙上的常春藤与扁平藤蔓。有人擦过时,叶子会从墙面掀起,然后再贴回去。"
 }

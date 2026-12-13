@@ -12,11 +12,13 @@ namespace Settings
 		kPlants,   // ferns, flowers, reeds and other small plants
 		kHarvest,  // plants you can pick (alchemy plants, crops)
 		kOther,    // other flora the game files call trees
+		kHanging,  // hanging moss, vines and roots: swing from their top
+		kIvy,      // ivy on walls: its leaves lift off the wall where brushed
 		kKinds
 	};
 
 	inline constexpr std::array<const char*, kKinds> kKindNames{ "Bushes and shrubs", "Young trees", "Ferns and small plants",
-		"Harvestable plants", "Other flora" };
+		"Harvestable plants", "Other flora", "Hanging vines and roots", "Ivy on walls" };
 
 	struct KindSettings
 	{
@@ -39,6 +41,7 @@ namespace Settings
 		float particleLife{ 3.0f };   // seconds a bit lives
 		float particleSize{ 0.7f };   // times the leaf or petal it was copied from
 		float snow{ 1.0f };           // snow shaken off snowy branches walking through them (0: off)
+		bool  sounds{ true };         // any sound at all
 		float leafSounds{ 0.35f };    // leaf rustle walking through any plant (0: off)
 		float branchSounds{ 0.7f };   // branch cracks walking through bushes and trees (0: off)
 		float reach{ 1.0f };          // detection area around a plant, times its size

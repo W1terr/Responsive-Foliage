@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "Кусты и растения шире этого не наклоняются, а только раздвигают ветки, сквозь которые вы идёте (нужно «Раздвигание веток»).",
   "Big trees part low branches": "Большие деревья раздвигают нижние ветки",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "Деревья выше предела всё равно раздвигают ветки, сквозь которые вы идёте, не наклоняясь (нужно «Раздвигание веток»).",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Каждый проверенный объект и чем он был признан, а также первые согнутые растения — в Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log."
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "Каждый проверенный объект и чем он был признан, а также первые согнутые растения — в Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.",
+  "Hanging vines and roots": "Свисающие лозы и корни",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "Свисающий мох, лозы и корни. Они качаются от точки подвеса в сторону от того, кто их задел, и возвращаются, покачиваясь.",
+  "Play sounds": "Воспроизводить звуки",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Шелест листьев и треск веток, когда кто-то проходит через растения. Выкл.: мод не издаёт никаких звуков.",
+  "Ivy on walls": "Плющ на стенах",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Плющ и плоские лозы на стенах. Их листья отходят от стены там, где кто-то их задел, и ложатся обратно."
 }

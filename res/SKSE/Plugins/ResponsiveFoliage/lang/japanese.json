@@ -76,5 +76,11 @@
   "Bushes and plants wider than this don't lean, they only part the branches you walk through (needs Branch parting).": "これより幅の広い茂みや植物は傾かず、通り抜ける枝をかき分けるだけです(「枝のかき分け」が必要)。",
   "Big trees part low branches": "大きな木も低い枝をかき分ける",
   "Trees taller than the limit still move the branches you walk through, without leaning (needs Branch parting).": "上限より高い木も、傾かずに通り抜ける枝は動かします(「枝のかき分け」が必要)。",
-  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "調べたすべてのオブジェクトとその判定結果、最初に曲げた植物を Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log に記録します。"
+  "Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.": "調べたすべてのオブジェクトとその判定結果、最初に曲げた植物を Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log に記録します。",
+  "Hanging vines and roots": "垂れ下がるつると根",
+  "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": "垂れ下がるコケ、つる、根。触れた者から離れるように吊り下がった所から揺れ、揺れながら戻ります。",
+  "Play sounds": "サウンドを再生",
+  "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "誰かが植物の中を通ると葉がざわめき、枝が折れる音がします。オフ:このMODは一切音を出しません。",
+  "Ivy on walls": "壁のツタ",
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "壁に生えるツタや平らなつる。誰かが触れた所で葉が壁から浮き上がり、また元に戻ります。"
 }

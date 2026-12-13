@@ -1,8 +1,35 @@
 # Changelog
 
+## 1.1
+
+New
+- Branches move like real ones, with weight: they ease into a push and are carried along the way you walk, and once you're past they swing back past where they grew and settle, instead of snapping straight. Small blades and loose leaves swing back the same way
+- Hanging moss, vines and roots swing from where they hang, away from whoever brushes them, and sway back (new kind Hanging vines and roots)
+- Ivy on walls (the game's ivy and flat wall vines): its leaves lift off the wall where someone brushes past, swing a little along the way they walk and settle back (new kind Ivy on walls). Walls and fences built with ivy on them stay still
+- Six new leaf rustles, a little quieter, played at random (never the same one twice in a row) and at slightly different volumes, so walking through plants sounds less repetitive. Branch cracks vary in volume too
+- Play sounds checkbox in the Sounds section turns every sound of the mod off
+- Plants with their own model names are found by their model: anything that sways in the wind like the game's plants and has cut-out leaves or blades reacts, even with no plant word in its path (3D Trees and Plants, other plant mods). Clutter, cloth and other swaying props stay out
+- Nature of the Wild Lands oaks, alders, elms, beeches, conifers, elderberries and raspberries are now known as young trees and bushes
+
+Changed
+- Witcherun's hedges (Elrian's witcher_plants_srt hedges) are left alone, in Witcherun and in any other mod that uses them, also under another mesh path (found by their textures)
+- Other hedges and long rows of bush no longer tilt whole: only their leaves part
+- Persistent trees with a script placed on them (quest and scene trees) stay still. Scripts other mods put on ordinary plants while you play don't count, and harvestable plants with scripts still move
+- Less shimmer on moving branches under TAA, and branches settle fully before the game's own mesh takes over again
+- Less work per scan and when a tree's branches are first copied
+
+Fixed
+- Leaf clusters and twigs a little away from their branch stayed behind when it moved, floating where it had been. They now move with the nearest branch
+- Big trees whose trunk is built from two or more pieces (many Nature of the Wild Lands spruces, pines, birches, aspens, beeches, oaks) bent over as a whole when you touched the trunk. Upper trunk pieces and thick boughs now stay put like the trunk, only thinner branches bend, and leaning on a trunk no longer rustles
+- Plants whose records have wrong object bounds (Blubbo's Markarth trees) didn't move: when the bounds don't fit the model, the model is measured. Leafy trees with "dead" in their name move too, and meshes stored at a different scale (scaled by their node) are split into leaves and branches at the right size
+- Rocks, cliffs, streams, ponds and mountain trims could move (vanilla gives them Editor IDs like TundraStreamBend01PineForest02). Statics no longer go by Editor ID, and anything mostly made of rock, dirt or cliff textures, or with a water surface, never moves
+- Fallen branches, branch piles, debris and snow mounds no longer move
+- Since 1.0.2, plants placed as persistent references didn't react: many plants added by city, location and worldspace mods (JK's Skyrim, Witcherun's rhododendrons and others) and some vanilla shrubs and small pines stayed still. Only plants held by a quest are left alone now
+- WiZkiD's Bermuda Buttercup was taken for mud ("bermuda") and didn't move
+
 ## 1.0.2
 
-- Unique and quest trees are left alone: the Gildergreen in Whiterun (and its sapling), the Eldergleam, the Ancestor Glade trees, and any tree placed persistent or held by a quest
+- Unique and quest trees are left alone: the Gildergreen in Whiterun (and its sapling), the Eldergleam, the Ancestor Glade trees, and any tree held by a quest
 - Fixed: plants from mods whose records have no object bounds (like Grumbledook's sword fern variants) didn't react. Their size is now measured from the model
 - Detailed log now lists every plant right next to you once, with whether it moves and, if not, why
 

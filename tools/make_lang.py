@@ -551,6 +551,62 @@ T.update({
         "Kontrol edilen her nesne ve ne sanıldığı ile ilk eğilen bitkiler, Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log dosyasında."],
 })
 
+T.update({
+    "Hanging vines and roots": ["Lianes et racines pendantes", "Hängende Ranken und Wurzeln", "Rampicanti e radici pendenti", "Enredaderas y raíces colgantes", "Zwisające pnącza i korzenie", "Свисающие лозы и корни", "垂れ下がるつると根", "垂掛的藤蔓與樹根", "垂挂的藤蔓与树根", "Звисаючі лози та коріння", "Cipós e raízes pendentes", "늘어진 덩굴과 뿌리", "Sarkan sarmaşıklar ve kökler"],
+    "Hanging moss, vines and roots. They swing from where they hang, away from whoever brushes past, and sway back.": [
+        "Mousses, lianes et racines pendantes. Elles se balancent depuis leur point d'attache, s'écartant de qui les frôle, puis reviennent en oscillant.",
+        "Hängendes Moos, Ranken und Wurzeln. Sie schwingen von ihrem Aufhängepunkt weg von dem, der sie streift, und pendeln zurück.",
+        "Muschio, rampicanti e radici pendenti. Oscillano dal punto in cui pendono, allontanandosi da chi li sfiora, e tornano ondeggiando.",
+        "Musgo, enredaderas y raíces colgantes. Se balancean desde donde cuelgan, apartándose de quien las roza, y vuelven oscilando.",
+        "Zwisający mech, pnącza i korzenie. Kołyszą się od miejsca zawieszenia, odsuwając się od tego, kto je muśnie, i wracają, bujając się.",
+        "Свисающий мох, лозы и корни. Они качаются от точки подвеса в сторону от того, кто их задел, и возвращаются, покачиваясь.",
+        "垂れ下がるコケ、つる、根。触れた者から離れるように吊り下がった所から揺れ、揺れながら戻ります。",
+        "垂掛的苔蘚、藤蔓與樹根。它們會從懸掛處向遠離擦過者的方向擺動,再搖晃著回來。",
+        "垂挂的苔藓、藤蔓与树根。它们会从悬挂处向远离擦过者的方向摆动,再摇晃着回来。",
+        "Звисаючий мох, лози та коріння. Вони гойдаються від точки підвісу вбік від того, хто їх зачепив, і повертаються, похитуючись.",
+        "Musgo, cipós e raízes pendentes. Balançam de onde pendem, afastando-se de quem passa roçando, e voltam oscilando.",
+        "늘어진 이끼, 덩굴, 뿌리. 스치는 이에게서 멀어지도록 매달린 곳에서 흔들리고, 흔들리며 돌아옵니다.",
+        "Sarkan yosun, sarmaşık ve kökler. Asılı oldukları yerden, onlara sürtünenden uzağa sallanır ve salınarak geri gelirler."],
+})
+
+
+T.update({
+    "Play sounds": ["Jouer les sons", "Geräusche abspielen", "Riproduci suoni", "Reproducir sonidos", "Odtwarzaj dźwięki", "Воспроизводить звуки", "サウンドを再生", "播放音效", "播放音效", "Відтворювати звуки", "Tocar sons", "소리 재생", "Sesleri çal"],
+    "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": [
+        "Bruissement des feuilles et craquement des branches quand quelqu'un traverse les plantes. Désactivé : le mod ne fait aucun son.",
+        "Blätterrascheln und knackende Äste, wenn jemand durch Pflanzen geht. Aus: Die Mod macht gar keine Geräusche.",
+        "Fruscio di foglie e scricchiolio di rami quando qualcuno attraversa le piante. Disattivato: la mod non emette alcun suono.",
+        "Crujido de hojas y chasquido de ramas cuando alguien atraviesa las plantas. Desactivado: el mod no hace ningún sonido.",
+        "Szelest liści i trzask gałęzi, gdy ktoś idzie przez rośliny. Wyłączone: mod nie wydaje żadnych dźwięków.",
+        "Шелест листьев и треск веток, когда кто-то проходит через растения. Выкл.: мод не издаёт никаких звуков.",
+        "誰かが植物の中を通ると葉がざわめき、枝が折れる音がします。オフ:このMODは一切音を出しません。",
+        "有人穿過植物時的樹葉沙沙聲與樹枝斷裂聲。關閉:此模組完全不發出聲音。",
+        "有人穿过植物时的树叶沙沙声与树枝断裂声。关闭:此模组完全不发出声音。",
+        "Шелест листя й тріск гілок, коли хтось проходить крізь рослини. Вимк.: мод не видає жодних звуків.",
+        "Folhas farfalhando e galhos estalando quando alguém atravessa as plantas. Desligado: o mod não faz nenhum som.",
+        "누군가 식물 사이를 지나갈 때 나뭇잎 바스락 소리와 나뭇가지 부러지는 소리. 끔: 모드가 아무 소리도 내지 않습니다.",
+        "Biri bitkilerin arasından geçerken yaprak hışırtısı ve dal çıtırtısı. Kapalı: mod hiç ses çıkarmaz."],
+})
+
+
+T.update({
+    "Ivy on walls": ["Lierre sur les murs", "Efeu an Wänden", "Edera sui muri", "Hiedra en las paredes", "Bluszcz na ścianach", "Плющ на стенах", "壁のツタ", "牆上的常春藤", "墙上的常春藤", "Плющ на стінах", "Hera nas paredes", "벽의 담쟁이", "Duvardaki sarmaşık"],
+    "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": [
+        "Lierre et lianes plates qui poussent sur les murs. Leurs feuilles se soulèvent du mur là où quelqu'un les frôle, puis se reposent.",
+        "Efeu und flache Ranken an Wänden. Ihre Blätter heben sich von der Wand, wo jemand sie streift, und legen sich wieder an.",
+        "Edera e rampicanti piatti che crescono sui muri. Le foglie si sollevano dal muro dove qualcuno le sfiora e poi si riadagiano.",
+        "Hiedra y enredaderas planas que crecen en las paredes. Sus hojas se levantan de la pared donde alguien las roza y vuelven a asentarse.",
+        "Bluszcz i płaskie pnącza rosnące na ścianach. Ich liście odchylają się od ściany tam, gdzie ktoś je muśnie, i opadają z powrotem.",
+        "Плющ и плоские лозы на стенах. Их листья отходят от стены там, где кто-то их задел, и ложатся обратно.",
+        "壁に生えるツタや平らなつる。誰かが触れた所で葉が壁から浮き上がり、また元に戻ります。",
+        "長在牆上的常春藤與扁平藤蔓。有人擦過時,葉子會從牆面掀起,然後再貼回去。",
+        "长在墙上的常春藤与扁平藤蔓。有人擦过时,叶子会从墙面掀起,然后再贴回去。",
+        "Плющ і пласкі лози на стінах. Їхнє листя відходить від стіни там, де хтось його зачепив, і лягає назад.",
+        "Hera e cipós planos que crescem nas paredes. As folhas se erguem da parede onde alguém passa roçando e depois voltam a assentar.",
+        "벽에 자라는 담쟁이와 납작한 덩굴. 누군가 스치는 곳에서 잎이 벽에서 들렸다가 다시 내려앉습니다.",
+        "Duvarlarda büyüyen sarmaşık ve düz asmalar. Biri sürtündüğü yerde yaprakları duvardan kalkar ve geri yerleşir."],
+})
+
 
 def main():
     LANG_DIR.mkdir(parents=True, exist_ok=True)
