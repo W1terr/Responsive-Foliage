@@ -66,6 +66,14 @@ namespace Branches
 			RE::NiBound               bound{};  // of the positions
 			float                     unit{ 1.0f };  // model units per unit of this mesh (scaled shapes: Blubbo's trees are 65)
 			RE::NiPoint2              wallNormal{ 1.0f, 0.0f };  // the flattest horizontal direction (ivy: across its wall)
+			// shapes stored lying down or Y-up and stood up by their node (Blubbo's and Lux Via's Reach trees): the
+			// positions here are turned upright (z up, as in the plant), everything is measured and bent that way, and
+			// turned back only where the game's own mesh space is needed (vertex buffers, culling bounds)
+			bool                      turned{ false };
+			RE::NiMatrix3             turn;  // mesh -> upright
+			RE::NiMatrix3             back;  // upright -> mesh
+			RE::NiPoint3 Raw(const RE::NiPoint3& a_p) const { return turned ? back * a_p : a_p; }
+			RE::NiBound  RawBound() const { return { Raw(bound.center), bound.radius }; }
 			// connected pieces (a leaf card, a petal, a stem, a branch with its twigs)
 			struct Piece
 			{
@@ -161,6 +169,7 @@ namespace Branches
 			RE::NiPoint3                    origin;   // rest world position of the model
 			float                           invScale{ 1.0f };
 			RE::NiTransform                 local;    // the mesh's transform under the plant root
+			RE::NiTransform                 frame;    // the same for its (upright) positions in MeshData
 			RE::NiBound                     oldBound{};
 			bool                            installed{ false };
 			bool                            displaced{ false };
@@ -772,11 +781,14 @@ namespace Branches
 		// wins. Anything that doesn't fit is refused.
 		std::shared_ptr<const MeshData> DataOf(RE::BSGeometry* a_geometry, const std::uint8_t* a_raw, RE::BSGraphics::VertexDesc a_desc,
 			std::uint32_t a_count, std::uint32_t a_byteWidth, const std::vector<std::vector<std::uint16_t>>& a_indices, const RE::NiBound* a_bound,
-			bool a_woody)
+			bool a_woody, const RE::NiMatrix3* a_upright = nullptr)
 		{
+			// turned upright when the plant's up isn't the mesh's z (skinned meshes never: their bones work in mesh space)
+			const bool turn = a_upright && a_upright->entry[2][2] < 0.995f;
 			const std::uint64_t check = Checksum(a_raw, std::min<std::size_t>(a_byteWidth, static_cast<std::size_t>(a_count) * 8));
 			if (const auto it = cache.find(a_raw); it != cache.end()) {
-				if (it->second.data && it->second.data->count == a_count && it->second.data->check == check && it->second.data->woody == a_woody) {
+				if (it->second.data && it->second.data->count == a_count && it->second.data->check == check && it->second.data->woody == a_woody &&
+					it->second.data->turned == turn && (!turn || it->second.data->turn == *a_upright)) {
 					it->second.lastUse = frame;
 					return it->second.data;
 				}
@@ -862,6 +874,14 @@ namespace Branches
 			data->woody = a_woody;
 			data->check = check;
 			data->pos = std::move(pos);
+			if (turn) {
+				data->turned = true;
+				data->turn = *a_upright;
+				data->back = a_upright->Transpose();
+				for (auto& p : data->pos) {
+					p = data->turn * p;
+				}
+			}
 			// bounds, and the horizontal spread (for the direction the mesh is thinnest along: across the wall for ivy)
 			RE::NiPoint3 lo{ FLT_MAX, FLT_MAX, FLT_MAX };
 			RE::NiPoint3 hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
@@ -904,17 +924,29 @@ namespace Branches
 				++logged;
 				const auto big = std::ranges::count_if(data->pieces, [](const MeshData::Piece& a_p) { return a_p.big; });
 				const auto trunks = std::ranges::count_if(data->pieces, [](const MeshData::Piece& a_p) { return a_p.fixed; });
-				logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions; {} pieces ({} big, made of {} limbs), {} can fall off{}",
-					a_geometry->name.c_str(), a_count, stride, full ? "float" : "half float", data->pieces.size(), big, data->limbs.size(),
+				logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions{}; {} pieces ({} big, made of {} limbs), {} can fall off{}",
+					a_geometry->name.c_str(), a_count, stride, full ? "float" : "half float", data->turned ? " (stored lying down, turned upright)" : "", data->pieces.size(), big, data->limbs.size(),
 					data->chips.size(), a_woody ? std::format("; bark: {} trunk pieces stay ({} of them above the ground), {} branches bend", trunks, data->upperTrunks, data->limbs.size()) : "");
 			}
 			cache[a_raw] = { data, frame };
 			return data;
 		}
 
-		void WritePosition(std::uint8_t* a_vertex, const MeshData& a_data, const RE::NiPoint3& a_p)
+		// the transform of a mesh's (upright) positions under the plant root; with a geometry's world transform, the
+		// same into the world
+		RE::NiTransform Frame(const RE::NiTransform& a_local, const MeshData& a_data)
 		{
-			auto* v = a_vertex + a_data.posOffset;
+			auto out = a_local;
+			if (a_data.turned) {
+				out.rotate = a_local.rotate * a_data.back;
+			}
+			return out;
+		}
+
+		void WritePosition(std::uint8_t* a_vertex, const MeshData& a_data, const RE::NiPoint3& a_upright)
+		{
+			const auto a_p = a_data.Raw(a_upright);
+			auto*      v = a_vertex + a_data.posOffset;
 			if (a_data.full) {
 				std::memcpy(v, &a_p.x, sizeof(float) * 3);
 			} else {
@@ -1599,7 +1631,7 @@ namespace Branches
 			float       radius2 = 0.0f;  // farthest written vertex from the bound center (model)
 			for (std::uint32_t i = 0; i < data.count; ++i) {
 				const auto out = Skin(a_mesh, i, a_mesh.shape[i]);
-				radius2 = std::max(radius2, (out - a_mesh.oldBound.center).SqrLength());
+				radius2 = std::max(radius2, (data.Raw(out) - a_mesh.oldBound.center).SqrLength());
 				WritePosition(a_mesh.bytes.data() + static_cast<std::size_t>(i) * data.stride, data, out);
 			}
 			if (Upload(a_mesh)) {
@@ -1835,7 +1867,7 @@ namespace Branches
 			for (std::uint32_t m = 0; m < a_meshes.size(); ++m) {
 				auto&       mesh = a_meshes[m];
 				const auto& data = *mesh.data;
-				mesh.fromRoot = mesh.local.Invert();
+				mesh.fromRoot = mesh.frame.Invert();
 				mesh.limbBase = static_cast<std::uint32_t>(a_limbs.size());
 				mesh.follow.assign(data.pieces.size(), -1);
 				mesh.shape = data.pos;
@@ -1868,7 +1900,7 @@ namespace Branches
 					}
 					std::vector<RE::NiPoint3> at(data.count);
 					for (std::uint32_t v = 0; v < data.count; ++v) {
-						at[v] = mesh.local * data.pos[v];
+						at[v] = mesh.frame * data.pos[v];
 						if (ids[v] != -1) {
 							a_g.cells[cellOf(a_g, at[v], 0, 0, 0)].emplace_back(ids[v], at[v]);
 						}
@@ -1898,7 +1930,7 @@ namespace Branches
 				std::int32_t      id = -1;
 				const std::size_t step = std::max<std::size_t>(1, a_piece.verts.size() / a_samples);
 				for (std::size_t i = 0; i < a_piece.verts.size(); i += step) {
-					const auto p = a_mesh.local * a_mesh.data->pos[a_piece.verts[i]];
+					const auto p = a_mesh.frame * a_mesh.data->pos[a_piece.verts[i]];
 					for (int dx = -1; dx <= 1; ++dx) {
 						for (int dy = -1; dy <= 1; ++dy) {
 							for (int dz = -1; dz <= 1; ++dz) {
@@ -1943,7 +1975,7 @@ namespace Branches
 				const auto& mesh = a_meshes[m];
 				lowest[m].assign(mesh.data->pieces.size(), FLT_MAX);
 				for (std::uint32_t v = 0; v < mesh.data->count; ++v) {
-					const float z = (mesh.local * mesh.data->pos[v]).z;
+					const float z = (mesh.frame * mesh.data->pos[v]).z;
 					zmin = std::min(zmin, z);
 					zmax = std::max(zmax, z);
 					auto& low = lowest[m][mesh.data->piece[v]];
@@ -2104,7 +2136,7 @@ namespace Branches
 				for (const auto v : limb.verts) {
 					pl.samples.emplace_back(pl.mesh, v);
 				}
-				pl.lever = std::max(8.0f, limb.length * 0.3f * mesh.local.scale);
+				pl.lever = std::max(8.0f, limb.length * 0.3f * mesh.frame.scale);
 			}
 			for (std::uint32_t m = 0; m < a_meshes.size(); ++m) {
 				const auto& mesh = a_meshes[m];
@@ -2120,7 +2152,7 @@ namespace Branches
 				RE::NiPoint3 lo{ FLT_MAX, FLT_MAX, FLT_MAX };
 				RE::NiPoint3 hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 				for (const auto& [m, v] : pl.samples) {
-					const auto p = a_meshes[m].local * a_meshes[m].data->pos[v];
+					const auto p = a_meshes[m].frame * a_meshes[m].data->pos[v];
 					lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
 					hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
 				}
@@ -2145,7 +2177,7 @@ namespace Branches
 			                                                         static_cast<std::uint32_t>(data.indices.size() / 3);
 			const auto desc = a_mesh.gpu ? a_mesh.flatDesc : own->vertexDesc;
 			auto* const index = a_mesh.gpu ? reinterpret_cast<REX::W32::ID3D11Buffer*>(a_mesh.flatIndex) : own->indexBuffer;
-			if (!MakeLayer(a_mesh.bitsLayer, a_root, source, sourceTri, a_mesh.local, desc, index, data.count, triangles, shader, data.bound, a_mesh.desc,
+			if (!MakeLayer(a_mesh.bitsLayer, a_root, source, sourceTri, a_mesh.local, desc, index, data.count, triangles, shader, data.RawBound(), a_mesh.desc,
 					a_mesh.bitsBytes)) {
 				return false;
 			}
@@ -2218,6 +2250,10 @@ namespace Branches
 				note(geometry, "too many meshes in one plant");
 				continue;
 			}
+			if (Ground(geometry)) {
+				note(geometry, "rock or ground part, stays still");
+				continue;
+			}
 			auto&       runtime = geometry->GetGeometryRuntimeData();
 			auto* const tri = runtime.rendererData;
 			auto* const skinPartition = runtime.skinInstance ? runtime.skinInstance->skinPartition.get() : nullptr;
@@ -2270,10 +2306,24 @@ namespace Branches
 					}
 				}
 				mesh.data = DataOf(geometry, tri->rawVertexData, tri->vertexDesc, count, mesh.desc.ByteWidth, indices, &geometry->GetModelData().modelBound,
-					Woody(geometry));
+					Woody(geometry), &mesh.local.rotate);
 				if (!mesh.data) {
 					note(geometry, "vertex layout not understood");
 					continue;
+				}
+				mesh.frame = Frame(mesh.local, *mesh.data);
+				// a part mostly under the plant's foot (a nirnroot's bulb and roots): the ground holds it
+				if (!a_wall && !mesh.data->pos.empty()) {
+					const auto&  r = mesh.frame.rotate.entry;
+					std::size_t  below = 0;
+					for (const auto& p : mesh.data->pos) {
+						const float z = mesh.frame.translate.z + mesh.frame.scale * (r[2][0] * p.x + r[2][1] * p.y + r[2][2] * p.z);
+						below += z < -2.0f ? 1 : 0;
+					}
+					if (below * 10 >= mesh.data->pos.size() * 6) {
+						note(geometry, "under the ground, stays still");
+						continue;
+					}
 				}
 				const std::size_t used = static_cast<std::size_t>(count) * mesh.data->stride;
 				if (used > mesh.desc.ByteWidth) {
@@ -2294,8 +2344,9 @@ namespace Branches
 				D3D(mesh.own->indexBuffer)->AddRef();
 			}
 
+			mesh.frame = Frame(mesh.local, *mesh.data);
 			// rest transform of this mesh: the root's rest, then the nodes below it (they never move)
-			const auto rest = Compose(a_rootRest, mesh.local);
+			const auto rest = Compose(a_rootRest, mesh.frame);
 			mesh.toModel = rest.rotate.Transpose();
 			mesh.origin = rest.translate;
 			mesh.invScale = rest.scale > 1e-4f ? 1.0f / rest.scale : 1.0f;
@@ -2492,7 +2543,7 @@ namespace Branches
 				if (!nearby) {
 					continue;
 				}
-				const auto   pivot = mesh.local * mesh.data->limbs[pl.limb].pivot;
+				const auto   pivot = mesh.frame * mesh.data->limbs[pl.limb].pivot;
 				RE::NiPoint3 axisSum;
 				float        weightSum = 0.0f;
 				float        reachSum = 0.0f;
@@ -2504,13 +2555,13 @@ namespace Branches
 					if (o.x == 0.0f && o.y == 0.0f) {
 						continue;
 					}
-					const auto  r = sm.local * p - pivot;
+					const auto  r = sm.frame * p - pivot;
 					const float s = r.Length();
 					if (s < 0.5f) {
 						continue;
 					}
 					const auto along = r / s;
-					auto       across = sm.local.rotate * RE::NiPoint3{ o.x, o.y, 0.0f } * sm.local.scale;
+					auto       across = sm.frame.rotate * RE::NiPoint3{ o.x, o.y, 0.0f } * sm.frame.scale;
 					across -= along * along.Dot(across);
 					const float k = across.Length();
 					if (k < 1e-3f) {
@@ -2542,8 +2593,8 @@ namespace Branches
 				}
 				if (gustTheta > 1e-5f) {
 					const auto& g = gusts[pl.mesh];
-					auto        up = mesh.local.rotate * RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
-					auto        toward = mesh.local.rotate * RE::NiPoint3{ g.dir.x, g.dir.y, 0.0f };
+					auto        up = mesh.frame.rotate * RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
+					auto        toward = mesh.frame.rotate * RE::NiPoint3{ g.dir.x, g.dir.y, 0.0f };
 					auto        across = up.Cross(toward);
 					if (across.Unitize() > 1e-6f) {
 						turn += across * gustTheta;
@@ -2557,7 +2608,7 @@ namespace Branches
 				b.axis = turn / turnAngle;
 				b.pivot = pivot;
 				// a gust bends the limb along most of its length
-				b.lc = body ? std::max(reachSum / weightSum, 1.0f) : std::max(limb.length * 0.6f * mesh.local.scale, 1.0f);
+				b.lc = body ? std::max(reachSum / weightSum, 1.0f) : std::max(limb.length * 0.6f * mesh.frame.scale, 1.0f);
 				b.theta = std::min(turnAngle, kMaxBend);
 				b.moved = true;
 				bends[li] = b;
@@ -2875,7 +2926,7 @@ namespace Branches
 			if (!mesh.bits || mesh.bitsFailed || (!meshFlying && !meshSpawning)) {
 				continue;
 			}
-			const auto&   w = mesh.geometry->world;
+			const auto    w = Frame(mesh.geometry->world, data);
 			RE::NiMatrix3 wInv;
 			const bool    invertible = Invert(w.rotate, wInv) && w.scale > 1e-4f;
 			const auto    restRotate = mesh.toModel.Transpose();  // model -> world without our lean
@@ -2977,7 +3028,7 @@ namespace Branches
 				continue;
 			}
 			// the bits layer's own space (the same as the copy's, unless the game skins the copy)
-			const auto&   lw = mesh.bitsLayer.node->world;
+			const auto    lw = Frame(mesh.bitsLayer.node->world, data);
 			RE::NiMatrix3 lwInv;
 			const bool    layerInvertible = Invert(lw.rotate, lwInv) && lw.scale > 1e-4f;
 			const auto    toLayer = [&](const RE::NiPoint3& a_world) { return lwInv * (a_world - lw.translate) / lw.scale; };
@@ -3025,7 +3076,7 @@ namespace Branches
 			}
 			if (UploadTo(mesh.bitsLayer.tri, mesh.bitsLayer.desc, mesh.bitsBytes)) {
 				// every bit in the air is written each frame, so the bound holds them all
-				Bound(mesh.bitsLayer.node.get(), data.bound, std::sqrt(bitsRadius2));
+				Bound(mesh.bitsLayer.node.get(), data.RawBound(), std::sqrt(bitsRadius2));
 			}
 		}
 	}
@@ -3074,7 +3125,7 @@ namespace Branches
 				continue;
 			}
 			const auto  at = Skin(mesh, v, p);
-			const auto& w = mesh.geometry->world;
+			const auto  w = Frame(mesh.geometry->world, *mesh.data);
 			a_out = w.translate + w.rotate * (at * w.scale);
 			return true;
 		}
@@ -3121,7 +3172,7 @@ namespace Branches
 				dy -= axis.y * along;
 				if (dx * dx + dy * dy <= reach * reach) {
 					const auto  at = Skin(m, v, m.shape[v]);
-					const auto& w = m.geometry->world;
+					const auto  w = Frame(m.geometry->world, *m.data);
 					a_out = w.translate + w.rotate * (at * w.scale);
 					return true;
 				}
@@ -3199,9 +3250,10 @@ namespace Branches
 						}
 					}
 					if (const auto data = DataOf(a_geometry, tri->rawVertexData, tri->vertexDesc, count, desc.ByteWidth, indices, &a_geometry->GetModelData().modelBound,
-							Woody(a_geometry))) {
+							Woody(a_geometry), &local.rotate)) {
+						const auto placed = Frame(local, *data);
 						for (const auto& p : data->pos) {
-							add(local.translate + local.rotate * (p * local.scale));
+							add(placed.translate + placed.rotate * (p * placed.scale));
 						}
 						return RE::BSVisit::BSVisitControl::kContinue;
 					}
@@ -3319,5 +3371,29 @@ namespace Branches
 		});
 		look.rockShare = total > 0.0 ? static_cast<float>(rock / total) : 0.0f;
 		return look;
+	}
+
+	bool Ground(RE::BSGeometry* a_geometry)
+	{
+		if (!a_geometry) {
+			return false;
+		}
+		auto&       runtime = a_geometry->GetGeometryRuntimeData();
+		auto* const property = runtime.shaderProperty.get();
+		if (!property || runtime.skinInstance) {
+			return false;
+		}
+		// leaves, moss cards and vines cut out of their texture, or swinging in the wind, are foliage whatever the
+		// texture folder says (some ivy lives in architecture\)
+		if (property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim)) {
+			return false;
+		}
+		if (auto* const alpha = runtime.alphaProperty.get(); alpha && alpha->GetAlphaTesting()) {
+			return false;
+		}
+		auto* const lighting = netimmerse_cast<RE::BSLightingShaderProperty*>(property);
+		auto* const material = lighting ? static_cast<RE::BSLightingShaderMaterialBase*>(lighting->material) : nullptr;
+		const char* path = material && material->textureSet ? material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
+		return path && RockTexture(path);
 	}
 }

@@ -85,6 +85,10 @@ namespace Branches
 	};
 	Look LookOf(RE::NiAVObject* a_root);
 
+	// a solid part drawn with a rock, cliff, dirt or stone texture (the boulder some trees grow out of): it never
+	// bends and stays where it is while the plant leans
+	bool Ground(RE::BSGeometry* a_geometry);
+
 	int  Attached();          // plants with their own vertex buffers now
 	bool CpuCopiesMissing();  // a mesh had no CPU vertex copy (parting can't work on it)
 }

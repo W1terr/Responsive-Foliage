@@ -98,6 +98,15 @@ namespace Flora
 			RE::NiMatrix3                 written;  // what we put there last
 			RE::NiPoint3                  restTranslate;     // hanging plants swing from their top: the root moves too
 			RE::NiPoint3                  writtenTranslate;
+
+			// rocks and ground the plant stands on (part of its model): held where they are while the plant leans
+			struct Pin
+			{
+				RE::NiPointer<RE::NiAVObject> object;
+				RE::NiTransform               rest;     // its own local transform
+				RE::NiTransform               written;  // what we put there last
+			};
+			std::vector<Pin>              pins;
 			RE::NiPoint3                  pivot;             // the top they hang from, in the root's space
 			RE::NiPoint2                  lean;     // sine of the lean angle along x and y (world)
 			RE::NiPoint2                  vel;
@@ -153,6 +162,7 @@ namespace Flora
 		bool             wasEnabled{ true };
 
 		std::unordered_map<const RE::TESBoundObject*, BaseInfo> bases;
+		std::unordered_map<const RE::TESBoundObject*, bool>     nirnroots;   // per base: a nirnroot (activators are asked every scan)
 		std::unordered_set<RE::FormID>                          nearLogged;  // detailed log: references next to you already listed
 		std::unordered_map<RE::FormID, bool>                    scripted;    // per reference: a script is placed on it (asked once)
 		std::vector<Candidate>                                  nearList;
@@ -185,11 +195,13 @@ namespace Flora
 		constexpr std::initializer_list<std::string_view> kNever{ "stump", "log", "driftwood", "hollow", "hanging", "mosscover", "banner",
 			"drip", "cobweb", "spiderweb", "roots", "rock", "cliff", "boulder", "mushroom", "fung", "shroom", "lichen", "creep", "cabbage",
 			"gourd", "pumpkin", "glacier", "icicle", "lod\\", "effects\\", "fx", "corpse", "skeleton", "statue", "ruin", "nest", "hive",
-			"clam", "salmon", "fish", "egg", "purse", "coin", "cheese", "skewer", "garlic", "barnacle", "tapestry", "flag", "rope",
-			"chain", "dwemer", "falmer\\", "furniture\\", "architecture\\", "dungeons\\", "weapons\\", "armor\\", "actors\\",
+			"clam", "salmon", "fish", "egg", "purse", "coin", "cheese", "skewer", "garlic", "barnacle", "tapestry", "flag", "chain",
+			"dwemer", "falmer\\", "furniture\\", "architecture\\", "dungeons\\", "weapons\\", "armor\\", "actors\\",
 			// fallen branches and branch piles lie on the ground; streams, ponds and terrain pieces aren't plants
 			"branch_", "branch0", "branch.", "branches", "branchpile", "fallen", "debris", "stream", "waterfall", "pond", "decal", "rubble", "gravel", "pebble", "stone", "slab", "mound",
 			"dirt", "puddle", "snowdrift", "mountains\\", "tombstone" };
+		// the same, only at the start of a word ("rope" sits in "European spindle")
+		constexpr std::initializer_list<std::string_view> kNeverWords{ "rope" };
 		constexpr std::initializer_list<std::string_view> kBushWords{ "shrub", "bush", "thicket", "hedge", "juniper", "briar", "bramble",
 			"snowberr", "vinemaple", "heather", "gorse", "scrub" };
 		constexpr std::initializer_list<std::string_view> kTreeWords{ "tree", "sapling", "pine", "aspen", "birch", "willow", "spruce",
@@ -244,9 +256,25 @@ namespace Flora
 				return static_cast<RE::TESObjectSTAT*>(a_base)->GetModel();
 			case RE::FormType::Flora:
 				return static_cast<RE::TESFlora*>(a_base)->GetModel();
+			case RE::FormType::Activator:
+				return static_cast<RE::TESObjectACTI*>(a_base)->GetModel();
 			default:
 				return nullptr;
 			}
+		}
+
+		// nirnroots (the game's and Crimson ones, picked ones, mods' own): activators with a harvest script, their root
+		// buried below the ground they stand on. Known by their model, so the glow activator next to them stays out
+		bool IsNirnroot(RE::TESBoundObject* a_base)
+		{
+			if (const auto it = nirnroots.find(a_base); it != nirnroots.end()) {
+				return it->second;
+			}
+			const char* model = ModelOf(a_base);
+			const auto  path = Lower(model ? model : "");
+			const bool  is = path.find("nirnroot") != std::string::npos && path.find("effects\\") == std::string::npos;
+			nirnroots.emplace(a_base, is);
+			return is;
 		}
 
 		// a_ref: a loaded reference of a_base, measured when the record has no object bounds; a_retry: decide again
@@ -263,6 +291,10 @@ namespace Flora
 			const auto& bound = a_base->boundData;
 			info.min = { static_cast<float>(bound.boundMin.x), static_cast<float>(bound.boundMin.y), static_cast<float>(bound.boundMin.z) };
 			info.max = { static_cast<float>(bound.boundMax.x), static_cast<float>(bound.boundMax.y), static_cast<float>(bound.boundMax.z) };
+			const bool nirnroot = IsNirnroot(a_base);
+			if (nirnroot && info.max.z > 0.0f) {
+				info.min.z = std::max(info.min.z, 0.0f);  // the root under the ground doesn't count
+			}
 			// records made without object bounds (OBND 0 0 0, e.g. Grumbledook's sword fern variants): measure the model
 			auto* const loaded = a_ref ? a_ref->Get3D() : nullptr;
 			if (info.max.x - info.min.x < 1.0f && info.max.y - info.min.y < 1.0f && info.max.z - info.min.z < 1.0f) {
@@ -300,7 +332,7 @@ namespace Flora
 			}
 			const float width = std::max(info.max.x - info.min.x, info.max.y - info.min.y);
 			const float height = info.max.z - info.min.z;
-			if (height < 20.0f || width < 16.0f) {
+			if (height < 15.0f || width < 16.0f) {
 				a_why = "too flat or too small";
 				return info;
 			}
@@ -360,7 +392,7 @@ namespace Flora
 				a_why = "Witcherun hedge, left alone";
 				return info;
 			}
-			if (HasAny(path, kNever) || HasAny(edid, kNever)) {
+			if (!nirnroot && (HasAny(path, kNever) || HasAny(edid, kNever) || HasWord(path, kNeverWords) || HasWord(edid, kNeverWords))) {
 				a_why = "model path or Editor ID says it's no bendable plant";
 				return info;
 			}
@@ -385,8 +417,14 @@ namespace Flora
 				return info;
 			}
 			const bool produces = tree && static_cast<RE::TESObjectTREE*>(a_base)->produceItem != nullptr;
-			bool       found = false;
+			bool       found = nirnroot;
+			if (nirnroot) {
+				info.kind = Settings::kHarvest;
+			}
 			for (const std::string* words : std::array<const std::string*, 2>{ &names, &folders }) {
+				if (found) {
+					break;
+				}
 				if (HasAny(*words, kBushWords) || HasWord(*words, kBushKinds)) {
 					info.kind = produces ? Settings::kHarvest : Settings::kBushes;
 				} else if (HasAny(*words, kTreeWords) || HasWord(*words, kTreeKinds)) {
@@ -718,8 +756,8 @@ namespace Flora
 		bool HasScripts(RE::TESObjectREFR* a_ref)
 		{
 			const auto* base = a_ref->GetBaseObject();
-			if (!base || base->Is(RE::FormType::Flora)) {
-				return false;
+			if (!base || base->Is(RE::FormType::Flora) || base->Is(RE::FormType::Activator)) {
+				return false;  // harvest scripts (nirnroots are activators with one)
 			}
 			// plants you can pick: harvest and respawn scripts (Dawnguard's mountain flowers carry some), never a quest tree
 			if (base->Is(RE::FormType::Tree) && static_cast<const RE::TESObjectTREE*>(base)->produceItem) {
@@ -768,7 +806,8 @@ namespace Flora
 		{
 			a_why = {};
 			auto* const base = a_ref->GetBaseObject();
-			if (!base || !(base->Is(RE::FormType::Tree) || base->Is(RE::FormType::Static) || base->Is(RE::FormType::Flora))) {
+			if (!base || !(base->Is(RE::FormType::Tree) || base->Is(RE::FormType::Static) || base->Is(RE::FormType::Flora) ||
+								(base->Is(RE::FormType::Activator) && IsNirnroot(base)))) {
 				return false;
 			}
 			const auto& info = InfoOf(base, a_ref);
@@ -1032,6 +1071,108 @@ namespace Flora
 			return rest;
 		}
 
+		// a_outer after a_inner (both may hold a sheared, non-orthonormal rotate)
+		RE::NiTransform Combine(const RE::NiTransform& a_outer, const RE::NiTransform& a_inner)
+		{
+			RE::NiTransform out;
+			out.rotate = a_outer.rotate * a_inner.rotate;
+			out.scale = a_outer.scale * a_inner.scale;
+			out.translate = a_outer.translate + a_outer.rotate * (a_inner.translate * a_outer.scale);
+			return out;
+		}
+
+		// full inverse (the lean shears, so the transpose won't do)
+		bool Invert(const RE::NiTransform& a_t, RE::NiTransform& a_out)
+		{
+			const auto& m = a_t.rotate.entry;
+			const float c00 = m[1][1] * m[2][2] - m[1][2] * m[2][1];
+			const float c01 = m[1][2] * m[2][0] - m[1][0] * m[2][2];
+			const float c02 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
+			const float det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
+			if (std::abs(det) < 1e-8f || std::abs(a_t.scale) < 1e-6f) {
+				return false;
+			}
+			const float inv = 1.0f / det;
+			auto&       r = a_out.rotate.entry;
+			r[0][0] = c00 * inv;
+			r[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * inv;
+			r[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv;
+			r[1][0] = c01 * inv;
+			r[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv;
+			r[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * inv;
+			r[2][0] = c02 * inv;
+			r[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * inv;
+			r[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv;
+			a_out.scale = 1.0f / a_t.scale;
+			a_out.translate = (a_out.rotate * a_t.translate) * -a_out.scale;
+			return true;
+		}
+
+		bool Same(const RE::NiTransform& a_a, const RE::NiTransform& a_b)
+		{
+			return a_a.rotate == a_b.rotate && a_a.translate == a_b.translate && a_a.scale == a_b.scale;
+		}
+
+		// rocks in the plant's model: the parts the plant grows out of, found once when it starts to move
+		void FindPins(Bent& a_b)
+		{
+			if (a_b.hanging) {
+				return;  // hangs from above: whatever is up there swings with it
+			}
+			RE::BSVisit::TraverseScenegraphGeometries(a_b.root.get(), [&](RE::BSGeometry* a_geometry) {
+				if (a_geometry->parent && Branches::Ground(a_geometry)) {
+					a_b.pins.push_back({ RE::NiPointer<RE::NiAVObject>(a_geometry), a_geometry->local, a_geometry->local });
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+		}
+
+		// after the root has moved: each rock gets the local transform that puts it back where it rests
+		void HoldPins(Bent& a_b)
+		{
+			if (a_b.pins.empty()) {
+				return;
+			}
+			auto* const      root = a_b.root.get();
+			RE::NiUpdateData data;
+			data.time = 0.0f;
+			data.flags = RE::NiUpdateData::Flag::kDisableCollision;
+			const auto rootRest = RootRest(a_b);
+			for (auto& pin : a_b.pins) {
+				auto* const object = pin.object.get();
+				auto* const parent = object ? object->parent : nullptr;
+				if (!parent) {
+					continue;
+				}
+				if (!Same(object->local, pin.written)) {
+					pin.rest = object->local;  // the game set it anew: that's its rest now
+				}
+				// where it rests in the world: the root at rest, then the (still) nodes down to it
+				RE::NiTransform chain = pin.rest;
+				auto*           node = parent;
+				for (; node && node != root; node = node->parent) {
+					chain = Combine(node->local, chain);
+				}
+				RE::NiTransform toParent;
+				if (node != root || !Invert(parent->world, toParent)) {
+					continue;
+				}
+				object->local = Combine(toParent, Combine(rootRest, chain));
+				pin.written = object->local;
+				object->UpdateWorldData(&data);
+				object->UpdateWorldBound();
+			}
+		}
+
+		void ReleasePins(Bent& a_b)
+		{
+			for (auto& pin : a_b.pins) {
+				if (auto* const object = pin.object.get(); object && Same(object->local, pin.written)) {
+					object->local = pin.rest;
+				}
+			}
+		}
+
 		void Apply(Bent& a_b)
 		{
 			auto* const root = a_b.root.get();
@@ -1064,6 +1205,7 @@ namespace Flora
 			a_b.shown = drawn;
 			const float k = std::sqrt(drawn.x * drawn.x + drawn.y * drawn.y);
 			UpdateNode(root, 1.0f + 0.5f * k);
+			HoldPins(a_b);
 		}
 
 		void Restore(Bent& a_b)
@@ -1081,6 +1223,7 @@ namespace Flora
 						root->local.translate = a_b.restTranslate;
 					}
 				}
+				ReleasePins(a_b);
 				UpdateNode(root, 1.0f);
 			}
 		}
@@ -1643,10 +1786,11 @@ namespace Flora
 			b.written = root->local.rotate;
 			b.restTranslate = root->local.translate;
 			b.writtenTranslate = root->local.translate;
+			FindPins(b);
 			if (tuning.debugLog && bentLogged < 60) {
 				++bentLogged;
 				const auto* base = ref->GetBaseObject();
-				logs::debug("bending {:08X} {} ({})", a_c.id, base ? base->GetFormEditorID() : "", Settings::kKindNames[a_c.kind]);
+				logs::debug("bending {:08X} {} ({}){}", a_c.id, base ? base->GetFormEditorID() : "", Settings::kKindNames[a_c.kind], b.pins.empty() ? std::string() : std::format(", {} rock part(s) held still", b.pins.size()));
 			}
 			return &bent.emplace(a_c.id, std::move(b)).first->second;
 		}

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2
+
+New
+- Nirnroots react: the game's nirnroots, Crimson Nirnroots, picked ones and mods' own (anything with "nirnroot" in its model path). They count as Harvestable plants; their roots under the ground stay put
+
+Fixed
+- Rocks that are part of a tree's model (the boulder Reach trees grow out of, also in Subdivide and Smooth) no longer bend or tilt with the tree. Any solid part drawn with a rock, cliff, dirt or stone texture stays still
+- WiZkiD's European Spindle bushes didn't react ("rope" was found inside "European")
+- Very small plants down to 15 units tall react too (WiZkiD's Tundra Tornado)
+- Trees whose meshes are stored lying down or Y-up and stood up by their node (Blubbo's Reach trees, Lux Via's Markarth entrance trees) no longer turn when you touch the bark: their trunk is found by the tree's real up, so it stays and only the branches bend
+
 ## 1.1
 
 New
