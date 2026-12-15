@@ -1,6 +1,7 @@
 #include "Flora.h"
 
 #include "Branches.h"
+#include "Perf.h"
 #include "Snow.h"
 #include "Sounds.h"
 
@@ -174,6 +175,17 @@ namespace Flora
 		RE::NiPoint3 scanPos;
 		bool         scanned{ false };
 
+		// left alone on the Nearby plants page
+		constexpr std::string_view     kIgnoredWhy = "ignored on the Nearby plants page";
+		std::unordered_set<RE::FormID> ignoredRefs;
+		std::unordered_set<RE::FormID> ignoredBases;
+
+		// for the Nearby plants page
+		constexpr std::size_t          kNearbyShown = 40;
+		constexpr float                kNearbyRange = 2000.0f;
+		std::mutex                     nearbyLock;
+		std::vector<NearbyPlant>       nearbyShown;
+
 		RE::BGSKeyword* actorTypeNPC{ nullptr };
 		int             classifiedLogged{ 0 };
 		int             bentLogged{ 0 };
@@ -199,9 +211,11 @@ namespace Flora
 			"dwemer", "falmer\\", "furniture\\", "architecture\\", "dungeons\\", "weapons\\", "armor\\", "actors\\",
 			// fallen branches and branch piles lie on the ground; streams, ponds and terrain pieces aren't plants
 			"branch_", "branch0", "branch.", "branches", "branchpile", "fallen", "debris", "stream", "waterfall", "pond", "decal", "rubble", "gravel", "pebble", "stone", "slab", "mound",
-			"dirt", "puddle", "snowdrift", "mountains\\", "tombstone" };
-		// the same, only at the start of a word ("rope" sits in "European spindle")
-		constexpr std::initializer_list<std::string_view> kNeverWords{ "rope" };
+			"dirt", "puddle", "snowdrift", "mountains\\", "tombstone",
+			// houses and places built in or around trees (Riverside Treehouse: its house is "treehouse\\treeHouse.nif")
+			"house", "cabin", "shack", "cottage", "manor", "castle", "tower", "platform", "walkway", "balcony", "scaffold", "stair" };
+		// the same, only at the start of a word ("rope" sits in "European spindle", "ladder" in "bladder campion")
+		constexpr std::initializer_list<std::string_view> kNeverWords{ "rope", "ladder", "hut" };
 		constexpr std::initializer_list<std::string_view> kBushWords{ "shrub", "bush", "thicket", "hedge", "juniper", "briar", "bramble",
 			"snowberr", "vinemaple", "heather", "gorse", "scrub" };
 		constexpr std::initializer_list<std::string_view> kTreeWords{ "tree", "sapling", "pine", "aspen", "birch", "willow", "spruce",
@@ -243,6 +257,10 @@ namespace Flora
 			// "street" lamps are no trees
 			for (auto at = out.find("street"); at != std::string::npos; at = out.find("street", at)) {
 				out.replace(at, 6, "s_____");
+			}
+			// houseplants are no houses
+			for (auto at = out.find("houseplant"); at != std::string::npos; at = out.find("houseplant", at)) {
+				out.replace(at, 5, "h____");
 			}
 			return out;
 		}
@@ -414,6 +432,10 @@ namespace Flora
 			}
 			if (look.rockShare >= 0.3f) {
 				a_why = "made of rock, dirt or cliff textures";
+				return info;
+			}
+			if (look.built) {
+				a_why = "has built parts (walls, floors, roofs, pillars, planks): a house or a place built in a tree";
 				return info;
 			}
 			const bool produces = tree && static_cast<RE::TESObjectTREE*>(a_base)->produceItem != nullptr;
@@ -815,6 +837,10 @@ namespace Flora
 				a_why = info.why.empty() ? std::string_view("not measured yet") : std::string_view(info.why);
 				return false;
 			}
+			if (ignoredRefs.contains(a_ref->GetFormID()) || ignoredBases.contains(base->GetFormID())) {
+				a_why = kIgnoredWhy;
+				return false;
+			}
 			if (!tuning.kinds[info.kind].enabled || tuning.kinds[info.kind].strength <= 0.0f) {
 				a_why = "its kind is off in the menu";
 				return false;
@@ -890,6 +916,8 @@ namespace Flora
 			const float range2 = tuning.actorRange * tuning.actorRange;
 			std::vector<Candidate>                    found;
 			std::vector<std::pair<float, RE::Actor*>> corpses;
+			std::vector<NearbyPlant>                  listed;
+			const float                               listRange2 = kNearbyRange * kNearbyRange;
 			tes->ForEachReferenceInRange(player, radius, [&](RE::TESObjectREFR* a_ref) {
 				if (!a_ref) {
 					return RE::BSContainer::ForEachResult::kContinue;
@@ -909,8 +937,20 @@ namespace Flora
 				if (ok) {
 					found.push_back(c);
 				}
+				if (!ok && why.empty()) {
+					return RE::BSContainer::ForEachResult::kContinue;  // no plant-like object at all
+				}
+				const float d2 = a_ref->GetPosition().GetSquaredDistance(here);
+				// for the Nearby plants page: what moves, and what was ignored there (to bring it back); the distance
+				// stays squared until the nearest are picked
+				if (const bool ignored = !ok && why == kIgnoredWhy; (ok || ignored) && d2 < listRange2) {
+					const auto* const base = a_ref->GetBaseObject();
+					const auto        known = bases.find(base);
+					const auto        kind = ok ? c.kind : known != bases.end() ? known->second.kind : Settings::kOther;
+					listed.push_back({ a_ref->GetFormID(), base->GetFormID(), kind, d2, ignored });
+				}
 				// detailed log: every plant-like object right next to you once, moving or not and why
-				if (tuning.debugLog && (ok || !why.empty()) && nearLogged.size() < 300 && a_ref->GetPosition().GetSquaredDistance(here) < 300.0f * 300.0f &&
+				if (tuning.debugLog && d2 < 300.0f * 300.0f && nearLogged.size() < 300 &&
 					nearLogged.insert(a_ref->GetFormID()).second) {
 					auto* const base = a_ref->GetBaseObject();
 					const auto  model = base ? ModelOf(base) : nullptr;
@@ -924,6 +964,16 @@ namespace Flora
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 			AddCorpses(corpses);
+			{
+				const auto shown = std::min(listed.size(), kNearbyShown);
+				std::ranges::partial_sort(listed, listed.begin() + static_cast<std::ptrdiff_t>(shown), {}, &NearbyPlant::distance);
+				listed.resize(shown);
+				for (auto& plant : listed) {
+					plant.distance = std::sqrt(plant.distance);
+				}
+				std::scoped_lock guard(nearbyLock);
+				nearbyShown = std::move(listed);
+			}
 			if (movers.empty()) {
 				return;
 			}
@@ -1949,12 +1999,31 @@ namespace Flora
 			}
 		}
 
+		// the plants ignored on the Nearby plants page, as forms of this load order
+		void ReadIgnored()
+		{
+			ignoredRefs.clear();
+			ignoredBases.clear();
+			for (const auto& key : tuning.ignoredRefs) {
+				if (const auto* form = FormOf(key)) {
+					ignoredRefs.insert(form->GetFormID());
+				}
+			}
+			for (const auto& key : tuning.ignoredBases) {
+				if (const auto* form = FormOf(key)) {
+					ignoredBases.insert(form->GetFormID());
+				}
+			}
+		}
+
 		void ReadTuning()
 		{
 			if (const auto revision = Settings::Revision(); revision != tuningRevision) {
 				tuning = Settings::Copy();
 				tuningRevision = revision;
 				sinceScan = kScanInterval;  // kinds or sizes may have changed
+				ReadIgnored();
+				Perf::SetOn(tuning.perfMonitor);
 			}
 		}
 	}
@@ -1963,6 +2032,8 @@ namespace Flora
 	{
 		tuning = Settings::Copy();
 		tuningRevision = Settings::Revision();
+		ReadIgnored();
+		Perf::SetOn(tuning.perfMonitor);
 		actorTypeNPC = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ActorTypeNPC");
 		if (auto* const events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESSpellCastEvent>(EventSink::GetSingleton());
@@ -2015,6 +2086,7 @@ namespace Flora
 		if (sinceScan >= kScanInterval || !scanned || here.GetSquaredDistance(scanPos) > kRescanMove * kRescanMove) {
 			sinceScan = 0.0f;
 			scanPos = here;
+			Perf::Timer timer(Perf::kScan);
 			GatherMovers();
 			Scan();
 			UpdateWatched();
@@ -2101,7 +2173,10 @@ namespace Flora
 			const auto  drawn = Shown(b);
 			const float dx = drawn.x - b.shown.x;
 			const float dy = drawn.y - b.shown.y;
-			Parting(b, slotsInUse, !bodies && !b.pushed, dt);
+			{
+				Perf::Timer timer(Perf::kBranches);
+				Parting(b, slotsInUse, !bodies && !b.pushed, dt);
+			}
 			ShakeSnow(b, dt);
 			MakeSounds(b, dt);
 			if (dx * dx + dy * dy > 1e-10f || b.shown.x > 100.0f) {
@@ -2111,6 +2186,38 @@ namespace Flora
 			++it;
 		}
 		statusBending = static_cast<int>(bent.size());
+	}
+
+	std::vector<NearbyPlant> Nearby()
+	{
+		std::scoped_lock guard(nearbyLock);
+		return nearbyShown;
+	}
+
+	std::string KeyOf(const RE::TESForm* a_form)
+	{
+		const auto* file = a_form ? a_form->GetFile(0) : nullptr;
+		if (!file || a_form->IsDynamicForm() || (a_form->GetFormID() >> 24) == 0xFF) {
+			return {};
+		}
+		const auto local = a_form->GetFormID() & (file->IsLight() ? 0xFFFu : 0xFFFFFFu);
+		return std::format("{}|{:X}", file->GetFilename(), local);
+	}
+
+	RE::TESForm* FormOf(std::string_view a_key)
+	{
+		const auto bar = a_key.find('|');
+		auto* const data = RE::TESDataHandler::GetSingleton();
+		if (bar == std::string_view::npos || !data) {
+			return nullptr;
+		}
+		RE::FormID local = 0;
+		const auto id = a_key.substr(bar + 1);
+		if (std::from_chars(id.data(), id.data() + id.size(), local, 16).ec != std::errc{}) {
+			return nullptr;
+		}
+		const auto formID = data->LookupFormID(local, a_key.substr(0, bar));
+		return formID ? RE::TESForm::LookupByID(formID) : nullptr;
 	}
 
 	Status GetStatus()

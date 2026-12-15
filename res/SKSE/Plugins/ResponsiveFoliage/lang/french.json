@@ -82,5 +82,22 @@
   "Play sounds": "Jouer les sons",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Bruissement des feuilles et craquement des branches quand quelqu'un traverse les plantes. Désactivé : le mod ne fait aucun son.",
   "Ivy on walls": "Lierre sur les murs",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Lierre et lianes plates qui poussent sur les murs. Leurs feuilles se soulèvent du mur là où quelqu'un les frôle, puis se reposent."
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Lierre et lianes plates qui poussent sur les murs. Leurs feuilles se soulèvent du mur là où quelqu'un les frôle, puis se reposent.",
+  "Nearby plants": "Plantes à proximité",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "Les plantes les plus proches de vous que le mod fait bouger, telles qu'elles étaient à l'ouverture du menu. Ignorez une plante, ou toutes les plantes du même objet (même modèle et même enregistrement), et le mod la laisse tranquille. Prend effet à la fermeture du menu.",
+  "No plants near you.": "Aucune plante à proximité.",
+  "(not loaded)": "(non chargé)",
+  "Use again": "Réactiver",
+  "Every plant of this object moves again.": "Toutes les plantes de cet objet bougent à nouveau.",
+  "This plant moves again.": "Cette plante bouge à nouveau.",
+  "Ignore this one": "Ignorer celle-ci",
+  "The mod leaves this one plant alone.": "Le mod laisse cette plante tranquille.",
+  "Ignore all like it": "Ignorer toutes les pareilles",
+  "The mod leaves every plant of this object alone, everywhere.": "Le mod laisse tranquilles toutes les plantes de cet objet, partout.",
+  "Ignored plants": "Plantes ignorées",
+  "{} (every one)": "{} (toutes)",
+  "Performance monitor": "Moniteur de performances",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "Affiche en haut à gauche de l'écran le temps que prend le mod à chaque image : en moyenne sur la dernière seconde, son image la plus lente des 5 dernières secondes, et la part de l'image entière que cela représente.",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage : {:.2f} ms par image ({} de l'image), la plus lente {:.2f} ms",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "Recherche {:.2f}   Inclinaison {:.2f}   Branches {:.2f}   Neige et sons {:.2f}"
 }

@@ -82,5 +82,22 @@
   "Play sounds": "소리 재생",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "누군가 식물 사이를 지나갈 때 나뭇잎 바스락 소리와 나뭇가지 부러지는 소리. 끔: 모드가 아무 소리도 내지 않습니다.",
   "Ivy on walls": "벽의 담쟁이",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "벽에 자라는 담쟁이와 납작한 덩굴. 누군가 스치는 곳에서 잎이 벽에서 들렸다가 다시 내려앉습니다."
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "벽에 자라는 담쟁이와 납작한 덩굴. 누군가 스치는 곳에서 잎이 벽에서 들렸다가 다시 내려앉습니다.",
+  "Nearby plants": "주변 식물",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "이 모드가 움직이는 가장 가까운 식물들입니다(메뉴를 연 시점 기준). 식물 하나, 또는 같은 오브젝트(같은 모델과 레코드)의 모든 식물을 무시하면 모드가 더 이상 건드리지 않습니다. 메뉴를 닫으면 적용됩니다.",
+  "No plants near you.": "주변에 식물이 없습니다.",
+  "(not loaded)": "(로드되지 않음)",
+  "Use again": "다시 사용",
+  "Every plant of this object moves again.": "이 오브젝트의 모든 식물이 다시 움직입니다.",
+  "This plant moves again.": "이 식물이 다시 움직입니다.",
+  "Ignore this one": "이것 무시",
+  "The mod leaves this one plant alone.": "모드가 이 식물 하나를 건드리지 않습니다.",
+  "Ignore all like it": "같은 것 모두 무시",
+  "The mod leaves every plant of this object alone, everywhere.": "모드가 어디서든 이 오브젝트의 모든 식물을 건드리지 않습니다.",
+  "Ignored plants": "무시한 식물",
+  "{} (every one)": "{} (모두)",
+  "Performance monitor": "성능 모니터",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "화면 왼쪽 위에 이 모드가 프레임마다 쓰는 시간을 표시합니다. 최근 1초 평균, 최근 5초 동안 가장 느렸던 프레임, 그리고 전체 프레임에서 차지하는 비율입니다.",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage: 프레임당 {:.2f} ms (프레임의 {}), 최저 {:.2f} ms",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "검색 {:.2f}   기울기 {:.2f}   가지 {:.2f}   눈과 소리 {:.2f}"
 }

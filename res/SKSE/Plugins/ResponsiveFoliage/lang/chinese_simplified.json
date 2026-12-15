@@ -82,5 +82,22 @@
   "Play sounds": "播放音效",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "有人穿过植物时的树叶沙沙声与树枝断裂声。关闭:此模组完全不发出声音。",
   "Ivy on walls": "墙上的常春藤",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "长在墙上的常春藤与扁平藤蔓。有人擦过时,叶子会从墙面掀起,然后再贴回去。"
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "长在墙上的常春藤与扁平藤蔓。有人擦过时,叶子会从墙面掀起,然后再贴回去。",
+  "Nearby plants": "附近的植物",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "本模组会移动的、离你最近的植物(打开菜单时的状态)。忽略一株植物,或同一物件(相同模型与记录)的所有植物,模组就不再动它。关闭菜单后生效。",
+  "No plants near you.": "附近没有植物。",
+  "(not loaded)": "(未载入)",
+  "Use again": "重新启用",
+  "Every plant of this object moves again.": "此物件的所有植物会再次摆动。",
+  "This plant moves again.": "这株植物会再次摆动。",
+  "Ignore this one": "忽略这株",
+  "The mod leaves this one plant alone.": "模组不再动这一株植物。",
+  "Ignore all like it": "忽略所有相同的",
+  "The mod leaves every plant of this object alone, everywhere.": "模组在任何地方都不再动此物件的所有植物。",
+  "Ignored plants": "已忽略的植物",
+  "{} (every one)": "{}(全部)",
+  "Performance monitor": "性能监视器",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "在画面左上角显示模组每帧耗费的时间:最近一秒的平均值、最近 5 秒内最慢的一帧,以及占整帧的比例。",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage:每帧 {:.2f} ms(占整帧 {}),最慢 {:.2f} ms",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "寻找 {:.2f}   倾斜 {:.2f}   枝条 {:.2f}   雪与音效 {:.2f}"
 }

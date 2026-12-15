@@ -82,5 +82,22 @@
   "Play sounds": "Sesleri çal",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Biri bitkilerin arasından geçerken yaprak hışırtısı ve dal çıtırtısı. Kapalı: mod hiç ses çıkarmaz.",
   "Ivy on walls": "Duvardaki sarmaşık",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Duvarlarda büyüyen sarmaşık ve düz asmalar. Biri sürtündüğü yerde yaprakları duvardan kalkar ve geri yerleşir."
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Duvarlarda büyüyen sarmaşık ve düz asmalar. Biri sürtündüğü yerde yaprakları duvardan kalkar ve geri yerleşir.",
+  "Nearby plants": "Yakındaki bitkiler",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "Modun hareket ettirdiği, sana en yakın bitkiler (menüyü açtığın andaki halleriyle). Bir bitkiyi ya da aynı nesnenin (aynı model ve kayıt) tüm bitkilerini yok say, mod onlara dokunmaz. Menüyü kapatınca geçerli olur.",
+  "No plants near you.": "Yakında bitki yok.",
+  "(not loaded)": "(yüklenmedi)",
+  "Use again": "Yeniden kullan",
+  "Every plant of this object moves again.": "Bu nesnenin tüm bitkileri yeniden hareket eder.",
+  "This plant moves again.": "Bu bitki yeniden hareket eder.",
+  "Ignore this one": "Bunu yok say",
+  "The mod leaves this one plant alone.": "Mod bu tek bitkiye dokunmaz.",
+  "Ignore all like it": "Aynılarını yok say",
+  "The mod leaves every plant of this object alone, everywhere.": "Mod bu nesnenin tüm bitkilerine her yerde dokunmaz.",
+  "Ignored plants": "Yok sayılan bitkiler",
+  "{} (every one)": "{} (hepsi)",
+  "Performance monitor": "Performans izleyici",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "Ekranın sol üst köşesinde modun her karede ne kadar süre aldığını gösterir: son saniyenin ortalaması, son 5 saniyedeki en yavaş karesi ve bunun tüm karedeki payı.",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage: kare başına {:.2f} ms (karenin {}'lik payı), en yavaş {:.2f} ms",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "Arama {:.2f}   Eğilme {:.2f}   Dallar {:.2f}   Kar ve sesler {:.2f}"
 }

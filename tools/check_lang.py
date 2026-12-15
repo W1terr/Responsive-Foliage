@@ -22,7 +22,7 @@ def not_text(k):
     return (k in {"Responsive Foliage", "SKSEMenuFramework.h", "Menu.h", "Flora.h", "Lang.h", "Settings.h", "%s", "auto",
                   "RenameSection", "language", "plants", "branches", "gusts", "sounds", "movers", "limits", "{}###{}", "{}/{}", "\n{} x {}", "{} %.2fx", "%.1f {}",
                   "SKSE Menu Framework is not installed: no menu (defaults are used, {} still works)",
-                  "SKSE Menu Framework {} found, page added"}
+                  "SKSE Menu Framework {} found, page added", "Perf.h", "nearby", "{:08X}", "{}{}", "", "  ", "{}{:08X}{}{}", "\\/", "\n", "{:.1f}%"}
             or k.startswith("#") or k.startswith("%"))
 
 

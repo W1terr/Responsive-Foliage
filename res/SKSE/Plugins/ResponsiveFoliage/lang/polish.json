@@ -82,5 +82,22 @@
   "Play sounds": "Odtwarzaj dźwięki",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Szelest liści i trzask gałęzi, gdy ktoś idzie przez rośliny. Wyłączone: mod nie wydaje żadnych dźwięków.",
   "Ivy on walls": "Bluszcz na ścianach",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Bluszcz i płaskie pnącza rosnące na ścianach. Ich liście odchylają się od ściany tam, gdzie ktoś je muśnie, i opadają z powrotem."
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Bluszcz i płaskie pnącza rosnące na ścianach. Ich liście odchylają się od ściany tam, gdzie ktoś je muśnie, i opadają z powrotem.",
+  "Nearby plants": "Rośliny w pobliżu",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "Najbliższe rośliny, które mod porusza, takie jak w chwili otwarcia menu. Zignoruj jedną roślinę albo każdą roślinę tego samego obiektu (ten sam model i rekord), a mod zostawi ją w spokoju. Działa po zamknięciu menu.",
+  "No plants near you.": "Brak roślin w pobliżu.",
+  "(not loaded)": "(niewczytane)",
+  "Use again": "Przywróć",
+  "Every plant of this object moves again.": "Każda roślina tego obiektu znów się porusza.",
+  "This plant moves again.": "Ta roślina znów się porusza.",
+  "Ignore this one": "Ignoruj tę",
+  "The mod leaves this one plant alone.": "Mod zostawia tę jedną roślinę w spokoju.",
+  "Ignore all like it": "Ignoruj wszystkie takie",
+  "The mod leaves every plant of this object alone, everywhere.": "Mod zostawia w spokoju każdą roślinę tego obiektu, wszędzie.",
+  "Ignored plants": "Zignorowane rośliny",
+  "{} (every one)": "{} (wszystkie)",
+  "Performance monitor": "Monitor wydajności",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "Pokazuje w lewym górnym rogu ekranu, ile czasu mod zajmuje w każdej klatce: średnio z ostatniej sekundy, jego najwolniejszą klatkę z ostatnich 5 sekund i jaki to udział w całej klatce.",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage: {:.2f} ms na klatkę ({} klatki), najwolniejsza {:.2f} ms",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "Szukanie {:.2f}   Pochylanie {:.2f}   Gałęzie {:.2f}   Śnieg i dźwięki {:.2f}"
 }

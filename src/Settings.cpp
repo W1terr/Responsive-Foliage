@@ -57,6 +57,9 @@ namespace Settings
 			a_fn("bigTrees", a_v.bigTrees);
 			a_fn("maxWidth", a_v.maxWidth);
 			a_fn("debugLog", a_v.debugLog);
+			a_fn("perfMonitor", a_v.perfMonitor);
+			a_fn("ignoredRefs", a_v.ignoredRefs);
+			a_fn("ignoredBases", a_v.ignoredBases);
 			a_fn("language", a_v.language);
 		}
 

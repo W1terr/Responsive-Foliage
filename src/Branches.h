@@ -82,6 +82,7 @@ namespace Branches
 		bool  leafCards{ false }; // a swaying part is drawn with cut-out (alpha tested) leaves or blades, like real foliage
 		bool  skipped{ false };   // drawn with the textures of a model the mod leaves alone (Witcherun's hedges)
 		bool  leaves{ false };    // a texture named for leaves or foliage
+		bool  built{ false };     // a solid part named like a building's (wall, floor, roof, pillar, plank...): a house in a tree
 	};
 	Look LookOf(RE::NiAVObject* a_root);
 

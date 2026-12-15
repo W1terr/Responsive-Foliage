@@ -63,6 +63,11 @@ namespace Settings
 		float maxWidth{ 450.0f };        // wider bushes and plants don't lean, only part branches
 
 		bool debugLog{ false };
+		bool perfMonitor{ false };  // a small readout on the screen: what the mod costs per frame
+
+		// plants left alone, picked on the Nearby plants page: "<plugin>|<form id in it, hex>"
+		std::vector<std::string> ignoredRefs;   // that one plant
+		std::vector<std::string> ignoredBases;  // every plant of that object
 
 		std::string language{ "auto" };  // Lang ids, "auto" = the game's
 

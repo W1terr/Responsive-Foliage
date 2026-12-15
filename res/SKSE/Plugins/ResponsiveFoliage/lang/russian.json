@@ -82,5 +82,22 @@
   "Play sounds": "Воспроизводить звуки",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Шелест листьев и треск веток, когда кто-то проходит через растения. Выкл.: мод не издаёт никаких звуков.",
   "Ivy on walls": "Плющ на стенах",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Плющ и плоские лозы на стенах. Их листья отходят от стены там, где кто-то их задел, и ложатся обратно."
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Плющ и плоские лозы на стенах. Их листья отходят от стены там, где кто-то их задел, и ложатся обратно.",
+  "Nearby plants": "Растения рядом",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "Ближайшие к вам растения, которые двигает мод, такими, какими они были при открытии меню. Игнорируйте одно растение или все растения того же объекта (та же модель и запись), и мод оставит их в покое. Вступает в силу после закрытия меню.",
+  "No plants near you.": "Рядом нет растений.",
+  "(not loaded)": "(не загружено)",
+  "Use again": "Вернуть",
+  "Every plant of this object moves again.": "Все растения этого объекта снова двигаются.",
+  "This plant moves again.": "Это растение снова двигается.",
+  "Ignore this one": "Игнорировать это",
+  "The mod leaves this one plant alone.": "Мод не трогает это растение.",
+  "Ignore all like it": "Игнорировать все такие",
+  "The mod leaves every plant of this object alone, everywhere.": "Мод не трогает ни одно растение этого объекта, нигде.",
+  "Ignored plants": "Игнорируемые растения",
+  "{} (every one)": "{} (все)",
+  "Performance monitor": "Монитор производительности",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "Показывает в левом верхнем углу экрана, сколько времени мод занимает в каждом кадре: в среднем за последнюю секунду, его самый медленный кадр за последние 5 секунд и какую долю всего кадра это составляет.",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage: {:.2f} мс на кадр ({} кадра), самый медленный {:.2f} мс",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "Поиск {:.2f}   Наклон {:.2f}   Ветви {:.2f}   Снег и звуки {:.2f}"
 }

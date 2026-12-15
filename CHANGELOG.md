@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3
+
+New
+- Nearby plants page: the plants around you that the mod moves, nearest first. "Ignore this one" leaves that one plant alone, "Ignore all like it" every plant of the same object, everywhere. Ignored plants are listed at the bottom with "Use again". Saved in ResponsiveFoliage_User.json
+- Performance monitor (Troubleshooting): a small readout in the top left corner of the screen with the time the mod takes per frame (average of the last second, slowest frame of the last 5 seconds, share of the whole frame), split into finding plants, leaning, branches and snow/sounds
+
+Fixed
+- Houses and places built in trees no longer move (Riverside Treehouse: its house leaned when you walked inside because its model is called "treeHouse"). Models named like buildings (house, cabin, tower, platform, ladder, stairs...) and models with built parts (walls, floors, roofs, pillars, planks) are left alone
+
 ## 1.2
 
 New

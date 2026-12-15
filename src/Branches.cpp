@@ -3300,6 +3300,27 @@ namespace Branches
 			return file.find("witcher_plants_srt\\hedge\\") != std::string::npos;  // Witcherun's (Elrian's) hedges
 		}
 
+		// a mesh named like a part of a building (Riverside Treehouse: 'wallR', 'floor', 'frame'; its tree holds
+		// 'WRIntCastleFreePillar02' pillars)
+		bool BuiltPart(std::string_view a_name)
+		{
+			std::string name(a_name);
+			std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			constexpr std::array<std::string_view, 16> kWords{ "wall", "floor", "roof", "shingle", "pillar", "column", "plank", "board", "railing",
+				"balcon", "stair", "ladder", "door", "window", "frame", "beam" };
+			return std::ranges::any_of(kWords, [&](std::string_view a_word) { return name.find(a_word) != std::string::npos; });
+		}
+
+		// a texture file of sawn wood or roofing (Riverside Treehouse's woodboards.dds); ground textures ("forestfloor")
+		// and folders don't count
+		bool BuiltTexture(std::string_view a_path)
+		{
+			std::string file(a_path.substr(a_path.find_last_of("\\/") == std::string_view::npos ? 0 : a_path.find_last_of("\\/") + 1));
+			std::ranges::transform(file, file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			constexpr std::array<std::string_view, 6> kWords{ "plank", "woodboard", "shingle", "pillar", "column", "railing" };
+			return std::ranges::any_of(kWords, [&](std::string_view a_word) { return file.find(a_word) != std::string::npos; });
+		}
+
 		bool RttiIs(const RE::NiAVObject* a_object, std::string_view a_name)
 		{
 			const auto* rtti = a_object ? a_object->GetRTTI() : nullptr;
@@ -3359,6 +3380,11 @@ namespace Branches
 			}
 			if (path && SkippedTexture(path)) {
 				look.skipped = true;
+			}
+			// solid parts only: leaves and blades (cut out, swaying) are foliage whatever their mesh is called
+			const bool cutOut = runtime.alphaProperty && runtime.alphaProperty->GetAlphaTesting();
+			if (!windShader && !cutOut && (BuiltPart(a_geometry->name.c_str()) || (path && BuiltTexture(path)))) {
+				look.built = true;
 			}
 			if (path) {
 				std::string lower(path);

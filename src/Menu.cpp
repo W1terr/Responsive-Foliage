@@ -11,6 +11,7 @@
 
 #include "Flora.h"
 #include "Lang.h"
+#include "Perf.h"
 #include "Settings.h"
 
 namespace Menu
@@ -22,9 +23,15 @@ namespace Menu
 		using Lang::T;
 
 		constexpr auto kSection = "Responsive Foliage";
-		constexpr auto kPage = "Settings";
 
-		std::string pageShown;  // the page's name in the sidebar now (it follows the language)
+		using Render = void(__stdcall*)();
+		struct Page
+		{
+			const char* english;
+			Render      render;
+			std::string shown;  // the page's name in the sidebar now (it follows the language)
+		};
+		std::vector<Page> pages;
 
 		constexpr std::array<const char*, Settings::kKinds> kKindHints{
 			"Shrubs, bushes, thickets, juniper and snowberry bushes.",
@@ -127,12 +134,14 @@ namespace Menu
 			return func;
 		}
 
-		void RenamePage()
+		void RenamePages()
 		{
-			const std::string wanted = T(kPage);
-			if (!pageShown.empty() && wanted != pageShown && RenameSection() &&
-				RenameSection()(std::format("{}/{}", kSection, pageShown).c_str(), wanted.c_str())) {
-				pageShown = wanted;
+			for (auto& page : pages) {
+				const std::string wanted = T(page.english);
+				if (!page.shown.empty() && wanted != page.shown && RenameSection() &&
+					RenameSection()(std::format("{}/{}", kSection, page.shown).c_str(), wanted.c_str())) {
+					page.shown = wanted;
+				}
 			}
 		}
 
@@ -158,7 +167,7 @@ namespace Menu
 				EndCombo();
 				if (changed) {
 					Lang::Set(a_s.language);
-					RenamePage();
+					RenamePages();
 				}
 			}
 			EndTable();
@@ -167,6 +176,187 @@ namespace Menu
 				constexpr auto kGlyphHint = "If you see ? instead of letters: in SKSE Menu Framework open Options > Open Settings and set Character Glyphs to {}.";
 				TextWrapped("%s", F(kGlyphHint, glyphs).c_str());
 				TextDisabled("%s", std::vformat(kGlyphHint, std::make_format_args(glyphs)).c_str());
+			}
+		}
+
+		// ---- what the mod costs
+
+		std::vector<std::string> PerfLines()
+		{
+			const auto p = Perf::Get();
+			const auto s = Flora::GetStatus();
+			const float share = p.frame > 0.0f ? 100.0f * p.average / p.frame : 0.0f;
+			return {
+				F("Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms", p.average, std::format("{:.1f}%", share), p.peak),
+				F("Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}", p.parts[Perf::kScan], p.parts[Perf::kPlants],
+					p.parts[Perf::kBranches], p.parts[Perf::kEffects]),
+				F("Near you: {}   Moving: {}   Parted: {}   Pushing: {}", s.nearby, s.bending, s.branches, s.movers),
+			};
+		}
+
+		void PerfText()
+		{
+			for (const auto& line : PerfLines()) {
+				TextDisabled("%s", line.c_str());
+			}
+		}
+
+		// the readout on the screen while playing
+		void __stdcall RenderHud()
+		{
+			if (!Perf::On()) {
+				return;
+			}
+			auto* const io = GetIO();
+			if (!io || io->DisplaySize.x <= 0.0f) {
+				return;
+			}
+			const auto  lines = PerfLines();
+			auto* const list = GetForegroundDrawList();
+			const float size = GetFontSize();
+			const float pad = size * 0.4f;
+			float       width = 0.0f;
+			for (const auto& line : lines) {
+				width = std::max(width, CalcTextSize(line.c_str()).x);
+			}
+			const ImVec2 at{ io->DisplaySize.x * 0.01f, io->DisplaySize.y * 0.02f };
+			ImDrawListManager::AddRectFilled(list, at, { at.x + width + 2.0f * pad, at.y + size * 1.25f * static_cast<float>(lines.size()) + 2.0f * pad },
+				IM_COL32(0, 0, 0, 150), size * 0.3f, 0);
+			for (std::size_t i = 0; i < lines.size(); ++i) {
+				ImDrawListManager::AddText(list, { at.x + pad, at.y + pad + size * 1.25f * static_cast<float>(i) },
+					i == 0 ? IM_COL32(255, 255, 255, 235) : IM_COL32(200, 200, 200, 220), lines[i].c_str());
+			}
+		}
+
+		// ---- the plants around you
+
+		bool Contains(const std::vector<std::string>& a_list, const std::string& a_key)
+		{
+			return !a_key.empty() && std::ranges::find(a_list, a_key) != a_list.end();
+		}
+
+		// what a plant is called: its name, else its Editor ID, else its model's file name
+		std::string NameOf(const RE::TESForm* a_base)
+		{
+			if (!a_base) {
+				return T("(not loaded)");
+			}
+			if (const char* name = a_base->GetName(); name && *name) {
+				return name;
+			}
+			if (const char* edid = a_base->GetFormEditorID(); edid && *edid) {
+				return edid;
+			}
+			if (const auto* model = a_base->As<RE::TESModel>(); model && model->GetModel()) {
+				const std::string_view path = model->GetModel();
+				return std::string(path.substr(path.find_last_of("\\/") == std::string_view::npos ? 0 : path.find_last_of("\\/") + 1));
+			}
+			return std::format("{:08X}", a_base->GetFormID());
+		}
+
+		// Editor ID, model, plugin: the row's tooltip
+		std::string DetailsOf(const RE::TESForm* a_form, const std::string& a_key)
+		{
+			std::string out;
+			if (!a_form) {
+				return a_key;
+			}
+			const auto* base = a_form->As<RE::TESObjectREFR>() ? a_form->As<RE::TESObjectREFR>()->GetBaseObject() : a_form;
+			if (const char* edid = base ? base->GetFormEditorID() : nullptr; edid && *edid) {
+				out += edid;
+			}
+			if (const auto* model = base ? base->As<RE::TESModel>() : nullptr; model && model->GetModel()) {
+				out += std::format("{}{}", out.empty() ? "" : "\n", model->GetModel());
+			}
+			out += std::format("{}{:08X}{}{}", out.empty() ? "" : "\n", a_form->GetFormID(), a_key.empty() ? "" : "  ", a_key);
+			return out;
+		}
+
+		void __stdcall RenderNearby()
+		{
+			std::scoped_lock guard(Settings::Lock());
+			auto&            s = Settings::Get();
+
+			TextWrapped("%s", T("The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every "
+								"plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you "
+								"close the menu."));
+			Spacing();
+			const auto plants = Flora::Nearby();
+			if (plants.empty()) {
+				TextDisabled("%s", T("No plants near you."));
+			} else if (BeginTable("nearby", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+				TableSetupColumn("##plant", ImGuiTableColumnFlags_WidthStretch, 0.45f);
+				TableSetupColumn("##distance", ImGuiTableColumnFlags_WidthStretch, 0.12f);
+				TableSetupColumn("##buttons", ImGuiTableColumnFlags_WidthStretch, 0.43f);
+				for (const auto& plant : plants) {
+					const auto* const ref = RE::TESForm::LookupByID(plant.ref);
+					const auto* const base = RE::TESForm::LookupByID(plant.base);
+					const auto        refKey = Flora::KeyOf(ref);
+					const auto        baseKey = Flora::KeyOf(base);
+					PushID(static_cast<int>(plant.ref));
+					TableNextColumn();
+					AlignTextToFramePadding();
+					Text("%s", NameOf(base).c_str());
+					SetItemTooltip("%s\n%s", T(Settings::kKindNames[plant.kind]), DetailsOf(ref, refKey).c_str());
+					TableNextColumn();
+					AlignTextToFramePadding();
+					TextDisabled("%.0f", plant.distance);
+					TableNextColumn();
+					const bool refIgnored = Contains(s.ignoredRefs, refKey);
+					const bool baseIgnored = Contains(s.ignoredBases, baseKey);
+					if (refIgnored || baseIgnored) {
+						if (SmallButton(Id("Use again").c_str())) {
+							std::erase(s.ignoredRefs, refKey);
+							std::erase(s.ignoredBases, baseKey);
+						}
+						SetItemTooltip("%s", T(baseIgnored ? "Every plant of this object moves again." : "This plant moves again."));
+					} else {
+						BeginDisabled(refKey.empty());
+						if (SmallButton(Id("Ignore this one").c_str())) {
+							s.ignoredRefs.push_back(refKey);
+						}
+						EndDisabled();
+						SetItemTooltip("%s", T("The mod leaves this one plant alone."));
+						SameLine();
+						BeginDisabled(baseKey.empty());
+						if (SmallButton(Id("Ignore all like it").c_str())) {
+							s.ignoredBases.push_back(baseKey);
+						}
+						EndDisabled();
+						SetItemTooltip("%s", T("The mod leaves every plant of this object alone, everywhere."));
+					}
+					PopID();
+				}
+				EndTable();
+			}
+
+			// everything ignored, wherever it is
+			if ((!s.ignoredRefs.empty() || !s.ignoredBases.empty()) && Section("Ignored plants")) {
+				std::string remove;
+				bool        isBase = false;
+				auto row = [&](const std::string& a_key, bool a_base) {
+					const auto* const form = Flora::FormOf(a_key);
+					const auto* const ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
+					PushID(a_key.c_str());
+					AlignTextToFramePadding();
+					Text("%s", (a_base ? F("{} (every one)", NameOf(form)) : NameOf(ref ? ref->GetBaseObject() : form)).c_str());
+					SetItemTooltip("%s", DetailsOf(form, a_key).c_str());
+					SameLine();
+					if (SmallButton(Id("Use again").c_str())) {
+						remove = a_key;
+						isBase = a_base;
+					}
+					PopID();
+				};
+				for (const auto& key : s.ignoredBases) {
+					row(key, true);
+				}
+				for (const auto& key : s.ignoredRefs) {
+					row(key, false);
+				}
+				if (!remove.empty()) {
+					std::erase(isBase ? s.ignoredBases : s.ignoredRefs, remove);
+				}
 			}
 		}
 
@@ -278,11 +468,24 @@ namespace Menu
 			if (Section("Troubleshooting", false)) {
 				Checkbox(Id("Detailed log").c_str(), &s.debugLog);
 				Tip("Every object checked and what it was taken for, and the first plants bent, in Documents\\My Games\\Skyrim Special Edition\\SKSE\\ResponsiveFoliage.log.");
-				SameLine(0.0f, 30.0f);
+				if (Checkbox(Id("Performance monitor").c_str(), &s.perfMonitor)) {
+					Perf::SetOn(s.perfMonitor);
+				}
+				Tip("Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, "
+					"its slowest frame of the last 5 seconds, and what share of the whole frame that is.");
+				if (s.perfMonitor) {
+					PerfText();
+				}
+				Spacing();
 				if (Button(Id("Reset to defaults").c_str())) {
 					const auto language = s.language;
+					auto       ignoredRefs = std::move(s.ignoredRefs);
+					auto       ignoredBases = std::move(s.ignoredBases);
 					s = Settings::Values{};
-					s.language = language;  // the language stays
+					s.language = language;  // the language and the ignored plants stay
+					s.ignoredRefs = std::move(ignoredRefs);
+					s.ignoredBases = std::move(ignoredBases);
+					Perf::SetOn(s.perfMonitor);
 				}
 			}
 		}
@@ -304,8 +507,12 @@ namespace Menu
 			return;
 		}
 		SKSEMenuFramework::SetSection(kSection);
-		pageShown = T(kPage);
-		SKSEMenuFramework::AddSectionItem(pageShown.c_str(), RenderSettings);
+		pages = { { "Settings", RenderSettings, {} }, { "Nearby plants", RenderNearby, {} } };
+		for (auto& page : pages) {
+			page.shown = T(page.english);
+			SKSEMenuFramework::AddSectionItem(page.shown.c_str(), page.render);
+		}
+		SKSEMenuFramework::AddHudElement(RenderHud);
 		SKSEMenuFramework::AddEvent(OnFrameworkEvent, 0.0f);
 		logs::info("SKSE Menu Framework {} found, page added", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}

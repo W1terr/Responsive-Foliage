@@ -1,6 +1,7 @@
 #include "Hooks.h"
 
 #include "Flora.h"
+#include "Perf.h"
 #include "Sounds.h"
 #include "Snow.h"
 
@@ -15,9 +16,16 @@ namespace Hooks
 			static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 			{
 				func(a_this, a_delta);
-				Flora::Update(a_delta);
-				Snow::Update(a_delta);
-				Sounds::Update(a_delta);
+				{
+					Perf::Timer timer(Perf::kPlants);
+					Flora::Update(a_delta);
+				}
+				{
+					Perf::Timer timer(Perf::kEffects);
+					Snow::Update(a_delta);
+					Sounds::Update(a_delta);
+				}
+				Perf::EndFrame();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

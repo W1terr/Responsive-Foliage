@@ -82,5 +82,22 @@
   "Play sounds": "Відтворювати звуки",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "Шелест листя й тріск гілок, коли хтось проходить крізь рослини. Вимк.: мод не видає жодних звуків.",
   "Ivy on walls": "Плющ на стінах",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Плющ і пласкі лози на стінах. Їхнє листя відходить від стіни там, де хтось його зачепив, і лягає назад."
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "Плющ і пласкі лози на стінах. Їхнє листя відходить від стіни там, де хтось його зачепив, і лягає назад.",
+  "Nearby plants": "Рослини поруч",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "Найближчі до вас рослини, які рухає мод, такими, як вони були під час відкриття меню. Ігноруйте одну рослину або всі рослини того самого об'єкта (та сама модель і запис), і мод залишить їх у спокої. Діє після закриття меню.",
+  "No plants near you.": "Поруч немає рослин.",
+  "(not loaded)": "(не завантажено)",
+  "Use again": "Повернути",
+  "Every plant of this object moves again.": "Усі рослини цього об'єкта знову рухаються.",
+  "This plant moves again.": "Ця рослина знову рухається.",
+  "Ignore this one": "Ігнорувати цю",
+  "The mod leaves this one plant alone.": "Мод не чіпає цю рослину.",
+  "Ignore all like it": "Ігнорувати всі такі",
+  "The mod leaves every plant of this object alone, everywhere.": "Мод не чіпає жодну рослину цього об'єкта, ніде.",
+  "Ignored plants": "Ігноровані рослини",
+  "{} (every one)": "{} (усі)",
+  "Performance monitor": "Монітор продуктивності",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "Показує в лівому верхньому куті екрана, скільки часу мод займає в кожному кадрі: у середньому за останню секунду, його найповільніший кадр за останні 5 секунд і яку частку всього кадру це становить.",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage: {:.2f} мс на кадр ({} кадру), найповільніший {:.2f} мс",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "Пошук {:.2f}   Нахил {:.2f}   Гілки {:.2f}   Сніг і звуки {:.2f}"
 }

@@ -82,5 +82,22 @@
   "Play sounds": "サウンドを再生",
   "Leaf rustles and branch cracks when someone walks through plants. Off: the mod makes no sound at all.": "誰かが植物の中を通ると葉がざわめき、枝が折れる音がします。オフ:このMODは一切音を出しません。",
   "Ivy on walls": "壁のツタ",
-  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "壁に生えるツタや平らなつる。誰かが触れた所で葉が壁から浮き上がり、また元に戻ります。"
+  "Ivy and flat vines growing on walls. Their leaves lift off the wall where someone brushes past and settle back.": "壁に生えるツタや平らなつる。誰かが触れた所で葉が壁から浮き上がり、また元に戻ります。",
+  "Nearby plants": "近くの植物",
+  "The plants nearest to you that the mod moves, as they were when you opened the menu. Ignore one plant, or every plant of the same object (the same model and record), and the mod leaves it alone. It takes effect when you close the menu.": "このMODが動かす、近くにある植物です(メニューを開いた時点のもの)。1本だけ、または同じオブジェクト(同じモデルとレコード)の植物すべてを無視すると、MODはそれに触れなくなります。メニューを閉じると反映されます。",
+  "No plants near you.": "近くに植物はありません。",
+  "(not loaded)": "(未読み込み)",
+  "Use again": "元に戻す",
+  "Every plant of this object moves again.": "このオブジェクトの植物すべてが再び動きます。",
+  "This plant moves again.": "この植物が再び動きます。",
+  "Ignore this one": "これを無視",
+  "The mod leaves this one plant alone.": "MODはこの植物1本に触れなくなります。",
+  "Ignore all like it": "同じものをすべて無視",
+  "The mod leaves every plant of this object alone, everywhere.": "MODはこのオブジェクトの植物すべてに、どこでも触れなくなります。",
+  "Ignored plants": "無視した植物",
+  "{} (every one)": "{}(すべて)",
+  "Performance monitor": "パフォーマンスモニター",
+  "Shows in the top left corner of the screen how much time the mod takes each frame: on average over the last second, its slowest frame of the last 5 seconds, and what share of the whole frame that is.": "画面左上に、このMODが1フレームごとに使う時間を表示します。直近1秒の平均、直近5秒で最も遅かったフレーム、そしてフレーム全体に占める割合です。",
+  "Responsive Foliage: {:.2f} ms per frame ({} of the frame), slowest {:.2f} ms": "Responsive Foliage: 1フレーム {:.2f} ms(フレームの {})、最遅 {:.2f} ms",
+  "Finding plants {:.2f}   Leaning {:.2f}   Branches {:.2f}   Snow and sounds {:.2f}": "検索 {:.2f}   傾き {:.2f}   枝 {:.2f}   雪と音 {:.2f}"
 }
