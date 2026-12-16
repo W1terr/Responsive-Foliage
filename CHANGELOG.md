@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4
+
+Performance
+- No more short freeze the first time you walk into a tree or bush: splitting a model into its branches and working out how its leaves hang on them (up to 60 ms for a big tree) now runs in the background while you play, and the plant starts parting a moment later
+- Every later touch of a plant of the same model is quick too: that work is kept per model instead of done again on each touch (a big pine took up to 20 ms each time)
+- Bent plants no longer get a new vertex buffer from the graphics driver every frame: each one keeps its buffer and rewrites it, and only the vertices that moved since the last frame are written again
+- Bending math without library trigonometry for every vertex (same shapes, a fraction of the time)
+- Less work per frame near animated trees (Nature of the Wild Lands and other trees that sway with bones): while none of their branches are bent, the game's own tree is shown and sways by itself; the mod's copy is swapped in only while someone pushes the branches
+
+Fixed
+- Crash when a footprint or blood decal landed on a plant while its branches were parting (Dynamic Footprints and similar mods, seen on bushes and on Nature of the Wild Lands animated trees): the plant's moving copy had no triangle data for the game's decal code. The copies now carry it, and none of the mod's copies (animated trees included) take decals at all
+
 ## 1.3
 
 New

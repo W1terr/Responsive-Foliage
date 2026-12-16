@@ -2,6 +2,8 @@
 
 #include <DirectXPackedVector.h>
 #include <d3d11.h>
+#include <deque>
+#include <functional>
 
 namespace Branches
 {
@@ -39,6 +41,10 @@ namespace Branches
 		constexpr float         kStiffRadius = 4.5f;
 		constexpr float         kWallLift = 0.7f;    // ~40 degrees: the most an ivy leaf lifts off its wall
 		constexpr float         kWallSwing = 0.35f;  // ~20 degrees: and swings along it
+		// their sines, worked out once (they were library calls for every vertex the bodies push)
+		const float kSinMaxBend = std::sin(kMaxBend);
+		const float kSinWallLift = std::sin(kWallLift);
+		const float kSinWallSwing = std::sin(kWallSwing);
 		constexpr float         kBarkReach = 14.0f;  // leaves this close to a bark branch's surface move with it (root units)
 		constexpr float         kStemReach = 12.0f;  // pieces this close to a stem's surface move with it
 		constexpr float         kFarReach = 40.0f;   // then: pieces hanging in the air this close to a branch move with it
@@ -138,6 +144,9 @@ namespace Branches
 			TriShape*                     engineTri{ nullptr };  // what the clone came with: given back before it goes
 			bool                          engineCounted{ false };
 			D3D11_BUFFER_DESC             desc{};
+			// CPU copies the game reads when it puts a decal (footprint, blood) on the copy: with none it crashes
+			std::vector<std::uint8_t>  cpuVertices;
+			std::vector<std::uint16_t> cpuIndices;
 		};
 
 		// p -> m * p + t (m carries rotation and scale, and the shear of a lean)
@@ -192,6 +201,10 @@ namespace Branches
 			std::vector<Influence>        influences;  // empty: the copy stands still in the rest pose
 			std::vector<Affine>           bones;       // skin -> copy model space per bone, this frame
 			std::vector<Affine>           bonesShown;  // what the uploaded vertices used
+			// a copy skinned by us is costly (every vertex, every frame the wind moves): it is shown only while some
+			// branch of the plant is bent; at rest the game's own mesh (the same shape) is shown and sways for free
+			bool                          copyShown{ true };
+			bool                          bentNow{ false };  // its shape isn't the rest shape
 			// the copy skinned by the game itself (its own bones, motion vectors for TAA / upscalers kept): our skin
 			// partition object (the game's lists, our vertex buffer); we only bend its rest shape
 			bool                                gpu{ false };
@@ -228,6 +241,7 @@ namespace Branches
 		std::atomic<int>                                    attached{ 0 };
 		std::atomic<bool>                                   cpuMissing{ false };
 		int                                                 failures{ 0 };
+		bool                                                writableOk{ true };  // rewritable (dynamic) vertex buffers work
 		std::uint64_t                                       frame{ 0 };
 		std::minstd_rand                                    rng{ 0x5EED };
 		int                                                 spawned{ 0 };
@@ -238,6 +252,55 @@ namespace Branches
 		int                                                 switchLogs{ 0 };
 		int                                                 linkReports{ 0 };
 		std::unordered_set<std::string>                     linkedModels;
+		int                                                 readyLogs{ 0 };
+
+		// One background thread for the slow work done once per model: splitting a mesh into its pieces and finding
+		// which leaf hangs on which branch (tens of ms for a big tree). It is plain math on copies, so the game's frame
+		// never waits for it: the plant is tried again every frame and parts as soon as the work is done.
+		class Worker
+		{
+		public:
+			void Post(std::function<void()> a_job)
+			{
+				{
+					std::scoped_lock guard(lock);
+					jobs.push_back(std::move(a_job));
+					if (!started) {
+						started = true;
+						std::thread([this] { Run(); }).detach();
+					}
+				}
+				wake.notify_one();
+			}
+
+		private:
+			void Run()
+			{
+				for (;;) {
+					std::function<void()> job;
+					{
+						std::unique_lock guard(lock);
+						wake.wait(guard, [this] { return !jobs.empty(); });
+						job = std::move(jobs.front());
+						jobs.pop_front();
+					}
+					job();
+				}
+			}
+
+			std::mutex                        lock;
+			std::condition_variable           wake;
+			std::deque<std::function<void()>> jobs;
+			bool                              started{ false };
+		};
+
+		Worker& Background()
+		{
+			static auto* const worker = new Worker;  // never destroyed: its thread lives until the game closes
+			return *worker;
+		}
+
+		bool attachWaiting{ false };  // the last Attach found its model still being worked out
 
 		float Random(float a_min, float a_max)
 		{
@@ -396,11 +459,26 @@ namespace Branches
 			return true;
 		}
 
+		// sin and cos of a bend angle (|x| <= ~1.6: bends stay under 65 degrees), as polynomials: thousands of vertices
+		// a frame turn, and the library calls were a good part of the cost (error under 5e-6)
+		void SinCos(float a_x, float& a_sin, float& a_cos)
+		{
+			if (std::abs(a_x) > 1.6f) {
+				a_sin = std::sin(a_x);
+				a_cos = std::cos(a_x);
+				return;
+			}
+			const float x2 = a_x * a_x;
+			a_sin = a_x * (1.0f + x2 * (-1.0f / 6.0f + x2 * (1.0f / 120.0f + x2 * (-1.0f / 5040.0f + x2 * (1.0f / 362880.0f)))));
+			a_cos = 1.0f + x2 * (-0.5f + x2 * (1.0f / 24.0f + x2 * (-1.0f / 720.0f + x2 * (1.0f / 40320.0f + x2 * (-1.0f / 3628800.0f)))));
+		}
+
 		// rotation by a_angle about the unit axis a_axis
 		RE::NiMatrix3 AxisAngle(const RE::NiPoint3& a_axis, float a_angle)
 		{
-			const float   s = std::sin(a_angle);
-			const float   c = std::cos(a_angle);
+			float s;
+			float c;
+			SinCos(a_angle, s, c);
 			const float   t = 1.0f - c;
 			const float   x = a_axis.x;
 			const float   y = a_axis.y;
@@ -774,6 +852,31 @@ namespace Branches
 
 		int logged = 0;
 
+		void LogMesh(const MeshData& a_data, const char* a_name)
+		{
+			if (logged >= 30) {
+				return;
+			}
+			++logged;
+			const auto big = std::ranges::count_if(a_data.pieces, [](const MeshData::Piece& a_p) { return a_p.big; });
+			const auto trunks = std::ranges::count_if(a_data.pieces, [](const MeshData::Piece& a_p) { return a_p.fixed; });
+			logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions{}; {} pieces ({} big, made of {} limbs), {} can fall off{}", a_name,
+				a_data.count, a_data.stride, a_data.full ? "float" : "half float", a_data.turned ? " (stored lying down, turned upright)" : "", a_data.pieces.size(), big,
+				a_data.limbs.size(), a_data.chips.size(),
+				a_data.woody ? std::format("; bark: {} trunk pieces stay ({} of them above the ground), {} branches bend", trunks, a_data.upperTrunks, a_data.limbs.size()) : "");
+		}
+
+		// a mesh being split into its pieces in the background
+		struct PendingData
+		{
+			std::shared_ptr<MeshData> data;  // count, check, woody and turn are set before the job starts
+			std::string               name;
+			std::uint64_t             posted{ 0 };  // frame it was handed to the background
+			std::atomic<bool>         done{ false };
+		};
+		std::unordered_map<const std::uint8_t*, std::shared_ptr<PendingData>> pendingData;
+		bool                                                                  dataPending{ false };  // the last DataOf: its model is being split
+
 		// The mesh flags can't be trusted for the layout in memory (the game stores positions as full floats even for
 		// meshes saved with half floats), so the layout is measured: the stride from the GPU buffer size, the position
 		// format by checking every vertex is a real number in the mesh's bounds and the triangles are small next to the
@@ -781,8 +884,9 @@ namespace Branches
 		// wins. Anything that doesn't fit is refused.
 		std::shared_ptr<const MeshData> DataOf(RE::BSGeometry* a_geometry, const std::uint8_t* a_raw, RE::BSGraphics::VertexDesc a_desc,
 			std::uint32_t a_count, std::uint32_t a_byteWidth, const std::vector<std::vector<std::uint16_t>>& a_indices, const RE::NiBound* a_bound,
-			bool a_woody, const RE::NiMatrix3* a_upright = nullptr)
+			bool a_woody, const RE::NiMatrix3* a_upright = nullptr, bool a_async = false)
 		{
+			dataPending = false;
 			// turned upright when the plant's up isn't the mesh's z (skinned meshes never: their bones work in mesh space)
 			const bool turn = a_upright && a_upright->entry[2][2] < 0.995f;
 			const std::uint64_t check = Checksum(a_raw, std::min<std::size_t>(a_byteWidth, static_cast<std::size_t>(a_count) * 8));
@@ -793,6 +897,24 @@ namespace Branches
 					return it->second.data;
 				}
 				cache.erase(it);
+			}
+			if (a_async) {
+				if (const auto it = pendingData.find(a_raw); it != pendingData.end()) {
+					const auto&    job = *it->second;
+					const MeshData& d = *job.data;
+					if (d.count == a_count && d.check == check && d.woody == a_woody && d.turned == turn && (!turn || d.turn == *a_upright)) {
+						if (!job.done.load(std::memory_order_acquire)) {
+							dataPending = true;
+							return nullptr;
+						}
+						std::shared_ptr<const MeshData> data = job.data;
+						LogMesh(*data, job.name.c_str());
+						pendingData.erase(it);
+						cache[a_raw] = { data, frame };
+						return data;
+					}
+					pendingData.erase(it);  // another model at that address now (its job ends unseen)
+				}
 			}
 			const auto          raw = RawDesc(a_desc);
 			const std::uint32_t descStride = static_cast<std::uint32_t>(raw & 0xF) * 4;
@@ -919,15 +1041,22 @@ namespace Branches
 			if (bestIndices != SIZE_MAX) {
 				data->indices = a_indices[bestIndices];
 			}
-			FindPieces(*data);
-			if (logged < 30) {
-				++logged;
-				const auto big = std::ranges::count_if(data->pieces, [](const MeshData::Piece& a_p) { return a_p.big; });
-				const auto trunks = std::ranges::count_if(data->pieces, [](const MeshData::Piece& a_p) { return a_p.fixed; });
-				logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions{}; {} pieces ({} big, made of {} limbs), {} can fall off{}",
-					a_geometry->name.c_str(), a_count, stride, full ? "float" : "half float", data->turned ? " (stored lying down, turned upright)" : "", data->pieces.size(), big, data->limbs.size(),
-					data->chips.size(), a_woody ? std::format("; bark: {} trunk pieces stay ({} of them above the ground), {} branches bend", trunks, data->upperTrunks, data->limbs.size()) : "");
+			if (a_async) {
+				auto job = std::make_shared<PendingData>();
+				job->data = data;
+				job->name = a_geometry->name.c_str();
+				job->posted = frame;
+				pendingData[a_raw] = job;
+				Background().Post([job] {
+					FindPieces(*job->data);
+					job->done.store(true, std::memory_order_release);
+				});
+				dataPending = true;
+				return nullptr;
 			}
+			FindPieces(*data);
+			LogMesh(*data, a_geometry->name.c_str());
+			pendingData.erase(a_raw);
 			cache[a_raw] = { data, frame };
 			return data;
 		}
@@ -995,10 +1124,76 @@ namespace Branches
 			return buffer;
 		}
 
-		// a new vertex buffer from a_bytes into a_tri (the old one retires)
+		ID3D11DeviceContext* Context()
+		{
+			static ID3D11DeviceContext* context = nullptr;
+			if (!context) {
+				if (auto* const device = Device()) {
+					device->GetImmediateContext(&context);
+					if (context) {
+						context->Release();  // the device keeps it
+					}
+				}
+			}
+			return context;
+		}
+
+		// a vertex buffer the CPU can rewrite: one per mesh for as long as it is bent, instead of a new one every frame
+		// (making a buffer is slow in the driver); a plain one if the driver won't make it
+		ID3D11Buffer* CreateWritable(const D3D11_BUFFER_DESC& a_desc, const void* a_data)
+		{
+			D3D11_BUFFER_DESC desc = a_desc;
+			desc.Usage = D3D11_USAGE_DYNAMIC;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			desc.MiscFlags = 0;
+			if (writableOk) {
+				auto* const device = Device();
+				D3D11_SUBRESOURCE_DATA init{};
+				init.pSysMem = a_data;
+				ID3D11Buffer* buffer = nullptr;
+				if (device && SUCCEEDED(device->CreateBuffer(&desc, &init, &buffer)) && buffer) {
+					return buffer;
+				}
+				writableOk = false;
+				logs::warn("branches: the driver won't make rewritable vertex buffers, new ones are made instead");
+			}
+			return Create(a_desc, a_data);
+		}
+
+		// a_bytes into a buffer we made rewritable (false: it isn't one, or the write failed)
+		bool Rewrite(ID3D11Buffer* a_buffer, const std::vector<std::uint8_t>& a_bytes)
+		{
+			if (!a_buffer || !writableOk) {
+				return false;
+			}
+			D3D11_BUFFER_DESC desc{};
+			a_buffer->GetDesc(&desc);
+			if (desc.Usage != D3D11_USAGE_DYNAMIC || desc.ByteWidth < a_bytes.size()) {
+				return false;
+			}
+			auto* const context = Context();
+			if (!context) {
+				return false;
+			}
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			if (FAILED(context->Map(a_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)) || !mapped.pData) {
+				if (failures++ < 5) {
+					logs::warn("branches: couldn't write a vertex buffer, a new one is made");
+				}
+				return false;
+			}
+			std::memcpy(mapped.pData, a_bytes.data(), a_bytes.size());
+			context->Unmap(a_buffer, 0);
+			return true;
+		}
+
+		// a_bytes into a_tri's vertex buffer: rewritten in place when it is ours, else a new one (the old one retires)
 		bool UploadTo(TriShape* a_tri, const D3D11_BUFFER_DESC& a_desc, const std::vector<std::uint8_t>& a_bytes)
 		{
-			auto* const buffer = Create(a_desc, a_bytes.data());
+			if (Rewrite(D3D(a_tri->vertexBuffer), a_bytes)) {
+				return true;
+			}
+			auto* const buffer = CreateWritable(a_desc, a_bytes.data());
 			if (!buffer) {
 				return false;
 			}
@@ -1047,7 +1242,8 @@ namespace Branches
 		// buffer from a_bytes, a_index for indices, a_desc for the vertex layout
 		bool MakeLayer(Layer& a_layer, RE::NiNode* a_root, RE::BSGeometry* a_source, TriShape* a_sourceTri, const RE::NiTransform& a_local,
 			RE::BSGraphics::VertexDesc a_desc, REX::W32::ID3D11Buffer* a_index, std::uint32_t a_vertices, std::uint32_t a_triangles,
-			RE::BSShaderProperty* a_shader, const RE::NiBound& a_bound, const D3D11_BUFFER_DESC& a_vdesc, const std::vector<std::uint8_t>& a_bytes)
+			RE::BSShaderProperty* a_shader, const RE::NiBound& a_bound, const D3D11_BUFFER_DESC& a_vdesc, const std::vector<std::uint8_t>& a_bytes,
+			const std::vector<std::uint16_t>& a_indices)
 		{
 			if (!a_root || !a_source || !a_index || a_vertices > 0xFFFF || a_triangles > 0xFFFF) {
 				return false;
@@ -1104,6 +1300,17 @@ namespace Branches
 				return false;
 			}
 
+			// CPU copies for decals, sized for the widest stride the layout could be read with
+			auto              layout = a_desc;
+			const std::size_t stride = (std::max)(static_cast<std::size_t>(layout.GetSize()), std::size_t{ 64 });  // 64 = the largest stride the layout field holds
+			a_layer.cpuVertices.assign((std::max)(a_bytes.size(), static_cast<std::size_t>(a_vertices) * stride), 0);
+			std::memcpy(a_layer.cpuVertices.data(), a_bytes.data(), a_bytes.size());
+			tri->rawVertexData = a_layer.cpuVertices.data();
+			if (a_indices.size() >= static_cast<std::size_t>(a_triangles) * 3) {
+				a_layer.cpuIndices.assign(a_indices.begin(), a_indices.begin() + static_cast<std::ptrdiff_t>(a_triangles) * 3);
+				tri->rawIndexData = a_layer.cpuIndices.data();
+			}
+
 			crt.skinInstance.reset();
 			crt.vertexDesc = a_desc;
 			crt.rendererData = tri;
@@ -1122,6 +1329,7 @@ namespace Branches
 			}
 			clone->local = local;
 			clone->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+			clone->GetFlags().set(RE::NiAVObject::Flag::kNoDecals);  // footprints and blood stay on the plant itself
 			a_layer.node = RE::NiPointer<RE::BSGeometry>(clone);
 			parent->AttachChild(clone, true);
 			RE::NiUpdateData update;
@@ -1144,6 +1352,8 @@ namespace Branches
 				crt.rendererData = a_layer.engineCounted ? a_layer.engineTri : nullptr;
 			}
 			if (a_layer.tri) {
+				a_layer.tri->rawVertexData = nullptr;  // the CPU copies go with the layer
+				a_layer.tri->rawIndexData = nullptr;
 				if (a_layer.tri->refCount <= 1) {
 					Retire(nullptr, a_layer.tri);
 				} else {
@@ -1204,7 +1414,11 @@ namespace Branches
 		// the game-skinned copy shows our vertex buffer (all its partitions share it)
 		bool UploadParts(Mesh& a_mesh)
 		{
-			auto* const buffer = Create(a_mesh.desc, a_mesh.bytes.data());
+			if (!a_mesh.parts.empty() && std::ranges::all_of(a_mesh.parts, [&](const TriShape* a_p) { return a_p->vertexBuffer == a_mesh.parts.front()->vertexBuffer; }) &&
+				Rewrite(D3D(a_mesh.parts.front()->vertexBuffer), a_mesh.bytes)) {
+				return true;
+			}
+			auto* const buffer = CreateWritable(a_mesh.desc, a_mesh.bytes.data());
 			if (!buffer) {
 				return false;
 			}
@@ -1366,6 +1580,7 @@ namespace Branches
 			RE::NiNode* parent = a_source->parent ? a_source->parent : a_root;
 			clone->local = a_source->parent ? a_source->local : RE::NiTransform{};
 			clone->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+			clone->GetFlags().set(RE::NiAVObject::Flag::kNoDecals);  // footprints and blood stay off our copy, as on the layers
 			a_mesh.still.node = RE::NiPointer<RE::BSGeometry>(clone);
 			a_mesh.still.tri = nullptr;
 			a_mesh.still.engineTri = crt.rendererData;
@@ -1416,8 +1631,9 @@ namespace Branches
 		// a_v turned by a_angle about the unit axis a_axis (Rodrigues)
 		RE::NiPoint3 Rotate(const RE::NiPoint3& a_v, const RE::NiPoint3& a_axis, float a_angle)
 		{
-			const float s = std::sin(a_angle);
-			const float c = std::cos(a_angle);
+			float s;
+			float c;
+			SinCos(a_angle, s, c);
 			return a_v * c + a_axis.Cross(a_v) * s + a_axis * (a_axis.Dot(a_v) * (1.0f - c));
 		}
 
@@ -1562,6 +1778,30 @@ namespace Branches
 			return {};
 		}
 
+		// where a mesh is now (our copies: from their parent, a copy's own world transform may not be kept up to
+		// date while it is put away hidden)
+		RE::NiTransform MeshWorld(const Mesh& a_mesh)
+		{
+			const auto* const geometry = a_mesh.geometry.get();
+			return a_mesh.hidden && geometry->parent ? Compose(geometry->parent->world, geometry->local) : geometry->world;
+		}
+
+		// a copy skinned by us shown, or the game's own mesh
+		void ShowCopy(Mesh& a_mesh, bool a_show)
+		{
+			if (!a_mesh.hidden || a_mesh.gpu || !a_mesh.geometry || a_mesh.copyShown == a_show) {
+				return;
+			}
+			a_mesh.copyShown = a_show;
+			if (a_show) {
+				a_mesh.geometry->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+				a_mesh.hidden->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+			} else {
+				a_mesh.hidden->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+				a_mesh.geometry->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+			}
+		}
+
 		// this frame's skin -> copy transform per bone; true if it isn't what the drawn vertices used
 		bool UpdateBones(Mesh& a_mesh)
 		{
@@ -1571,7 +1811,7 @@ namespace Branches
 			auto* const skin = a_mesh.hidden->GetGeometryRuntimeData().skinInstance.get();
 			auto* const skinData = skin ? skin->skinData.get() : nullptr;
 			Affine      toCopy;
-			if (!skinData || !skin->bones || !Inverse(ToAffine(a_mesh.geometry->world), toCopy)) {
+			if (!skinData || !skin->bones || !Inverse(ToAffine(MeshWorld(a_mesh)), toCopy)) {
 				return false;
 			}
 			const std::uint32_t count = skinData->GetBoneCount();
@@ -1620,19 +1860,32 @@ namespace Branches
 		void Draw(Mesh& a_mesh)
 		{
 			const auto& data = *a_mesh.data;
+			// the bytes still hold what was drawn last: only the vertices that moved since are written again (bones
+			// moving a copy we skin move them all)
+			const bool  kept = a_mesh.drawnShape.size() == data.count && a_mesh.shape.size() == data.count;
+			auto        moved = [&](std::uint32_t a_i) {
+                const auto& a = a_mesh.shape[a_i];
+                const auto& b = a_mesh.drawnShape[a_i];
+                return a.x != b.x || a.y != b.y || a.z != b.z;
+			};
 			if (a_mesh.gpu) {
 				// the game skins it: the rest shape goes in as bent
 				for (std::uint32_t i = 0; i < data.count; ++i) {
-					WritePosition(a_mesh.bytes.data() + static_cast<std::size_t>(i) * data.stride, data, a_mesh.shape[i]);
+					if (!kept || moved(i)) {
+						WritePosition(a_mesh.bytes.data() + static_cast<std::size_t>(i) * data.stride, data, a_mesh.shape[i]);
+					}
 				}
 				UploadParts(a_mesh);
 				return;
 			}
-			float       radius2 = 0.0f;  // farthest written vertex from the bound center (model)
+			const bool partial = kept && a_mesh.influences.empty();
+			float      radius2 = 0.0f;  // farthest written vertex from the bound center (model)
 			for (std::uint32_t i = 0; i < data.count; ++i) {
 				const auto out = Skin(a_mesh, i, a_mesh.shape[i]);
 				radius2 = std::max(radius2, (data.Raw(out) - a_mesh.oldBound.center).SqrLength());
-				WritePosition(a_mesh.bytes.data() + static_cast<std::size_t>(i) * data.stride, data, out);
+				if (!partial || moved(i)) {
+					WritePosition(a_mesh.bytes.data() + static_cast<std::size_t>(i) * data.stride, data, out);
+				}
 			}
 			if (Upload(a_mesh)) {
 				Bound(a_mesh.geometry.get(), a_mesh.oldBound, std::sqrt(radius2));
@@ -1641,11 +1894,12 @@ namespace Branches
 		}
 
 		// a skinned (animated) mesh: its vertices and triangles from the skin partitions, a still copy shown instead
-		bool AttachSkinned(Mesh& a_mesh, RE::NiNode* a_root, RE::BSGeometry* a_geometry)
+		// a_probe: only read and measure (DataOf and where it sits), make nothing
+		bool AttachSkinned(Mesh& a_mesh, RE::NiNode* a_root, RE::BSGeometry* a_geometry, bool a_probe)
 		{
 			// why an animated mesh stays as it is (the first ones go to the log)
 			auto refuse = [&](std::string_view a_why) {
-				if (skinLogs++ < 30) {
+				if (!a_probe && skinLogs++ < 30) {
 					logs::debug("branches: animated mesh '{}' not parted: {}", a_geometry->name.c_str(), a_why);
 				}
 				return false;
@@ -1703,7 +1957,10 @@ namespace Branches
 				return refuse(std::format("no triangle list fits its {} vertices", count));
 			}
 
-			a_mesh.data = DataOf(a_geometry, buff->rawVertexData, buff->vertexDesc, count, a_mesh.desc.ByteWidth, candidates, nullptr, Woody(a_geometry));
+			a_mesh.data = DataOf(a_geometry, buff->rawVertexData, buff->vertexDesc, count, a_mesh.desc.ByteWidth, candidates, nullptr, Woody(a_geometry), nullptr, true);
+			if (!a_mesh.data && dataPending) {
+				return false;  // split in the background, tried again next frame
+			}
 			if (!a_mesh.data || a_mesh.data->indices.size() < 3) {
 				return refuse("vertex layout not understood");
 			}
@@ -1726,6 +1983,9 @@ namespace Branches
 				return refuse("its bones aren't under the plant");
 			}
 			a_mesh.local = Compose(boneUnderRoot, skinData->GetBoneDataSkinToBone(bone));
+			if (a_probe) {
+				return true;
+			}
 
 			// our index buffer (the partitions' lists as one) and a vertex layout without skinning
 			D3D11_BUFFER_DESC indexDesc{};
@@ -1783,7 +2043,7 @@ namespace Branches
 			}
 			const bool made = MakeLayer(a_mesh.still, a_root, a_geometry, runtime.rendererData, a_mesh.local, desc,
 				reinterpret_cast<REX::W32::ID3D11Buffer*>(index), count, static_cast<std::uint32_t>(data.indices.size() / 3), shader.get(), data.bound,
-				a_mesh.desc, a_mesh.bytes);
+				a_mesh.desc, a_mesh.bytes, data.indices);
 			index->Release();  // the copy's TriShape holds it
 			if (!made) {
 				return refuse("couldn't make the still copy");
@@ -1795,15 +2055,14 @@ namespace Branches
 			a_mesh.hidden = RE::NiPointer<RE::BSGeometry>(a_geometry);
 
 			// the copy sways with the plant's bones: drawn in the pose the game's mesh has right now, so the swap
-			// can't be seen (no jump when it starts or ends, the wind keeps moving it)
+			// can't be seen (no jump when it starts or ends, the wind keeps moving it). It waits hidden until a
+			// branch is bent (Deform swaps it in): the game's mesh has the same shape until then
 			std::string how;
 			a_mesh.influences = InfluencesOf(skin, buff, data, how);
 			a_mesh.shape = data.pos;
-			if (!a_mesh.influences.empty()) {
-				UpdateBones(a_mesh);
-				Draw(a_mesh);
-			}
-			a_geometry->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+			a_mesh.copyShown = false;
+			a_mesh.still.node->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+			UpdateBones(a_mesh);
 			if (layerLogs++ < 20) {
 				logs::debug("branches: animated mesh '{}' shown as a copy while touched ({} vertices, {} triangles); {}", a_geometry->name.c_str(), count,
 					data.indices.size() / 3,
@@ -1861,7 +2120,7 @@ namespace Branches
 
 		// leaves go with the branch they grow on: per piece, the plant limb it follows. Pieces touching a bark branch
 		// follow it first (needles, leaf cards, berries on a tree or bush), then pieces touching an arm of a stem
-		void Link(std::vector<Mesh>& a_meshes, std::vector<PlantLimb>& a_limbs)
+		void LinkFresh(std::vector<Mesh>& a_meshes, std::vector<PlantLimb>& a_limbs)
 		{
 			a_limbs.clear();
 			for (std::uint32_t m = 0; m < a_meshes.size(); ++m) {
@@ -2161,6 +2420,158 @@ namespace Branches
 			}
 		}
 
+		// what LinkFresh found for one model (the same meshes at the same places under the root): every plant of that
+		// model links the same way, so the next touch of it (or of another plant of the same model) costs nothing
+		struct LinkEntry
+		{
+			std::vector<std::weak_ptr<const MeshData>> data;
+			std::vector<RE::NiTransform>               frames;
+			std::vector<std::vector<std::int32_t>>     follow;
+			std::vector<PlantLimb>                     limbs;
+			std::uint64_t                              lastUse{ 0 };
+		};
+		constexpr std::size_t  kLinkKeep = 32;
+		std::vector<LinkEntry> linkCache;
+		std::uint64_t          linkUses{ 0 };
+
+		bool SameFrame(const RE::NiTransform& a_a, const RE::NiTransform& a_b)
+		{
+			if (std::abs(a_a.scale - a_b.scale) > 1e-4f || (a_a.translate - a_b.translate).SqrLength() > 1e-4f) {
+				return false;
+			}
+			for (int r = 0; r < 3; ++r) {
+				for (int c = 0; c < 3; ++c) {
+					if (std::abs(a_a.rotate.entry[r][c] - a_b.rotate.entry[r][c]) > 1e-4f) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		LinkEntry* FindLink(const std::vector<Mesh>& a_meshes)
+		{
+			const auto hit = std::ranges::find_if(linkCache, [&](const LinkEntry& a_e) {
+				if (a_e.data.size() != a_meshes.size()) {
+					return false;
+				}
+				for (std::size_t m = 0; m < a_meshes.size(); ++m) {
+					if (a_e.data[m].lock() != a_meshes[m].data || !SameFrame(a_e.frames[m], a_meshes[m].frame)) {
+						return false;
+					}
+				}
+				return true;
+			});
+			return hit != linkCache.end() ? &*hit : nullptr;
+		}
+
+		void StoreLink(LinkEntry&& a_entry)
+		{
+			// models gone from the mesh cache can't match again; else the one unused longest makes room
+			std::erase_if(linkCache, [](const LinkEntry& a_e) {
+				return std::ranges::any_of(a_e.data, [](const std::weak_ptr<const MeshData>& a_d) { return a_d.expired(); });
+			});
+			if (linkCache.size() >= kLinkKeep) {
+				linkCache.erase(std::ranges::min_element(linkCache, {}, &LinkEntry::lastUse));
+			}
+			linkCache.push_back(std::move(a_entry));
+		}
+
+		// true if the links came from the cache
+		bool Link(std::vector<Mesh>& a_meshes, std::vector<PlantLimb>& a_limbs)
+		{
+			if (const auto hit = FindLink(a_meshes)) {
+				a_limbs = hit->limbs;
+				std::uint32_t base = 0;
+				for (std::size_t m = 0; m < a_meshes.size(); ++m) {
+					auto& mesh = a_meshes[m];
+					mesh.fromRoot = mesh.frame.Invert();
+					mesh.limbBase = base;
+					base += static_cast<std::uint32_t>(mesh.data->limbs.size());
+					mesh.follow = hit->follow[m];
+					mesh.shape = mesh.data->pos;
+				}
+				hit->lastUse = ++linkUses;
+				return true;
+			}
+
+			LinkFresh(a_meshes, a_limbs);
+			LinkEntry entry;
+			for (const auto& mesh : a_meshes) {
+				entry.data.emplace_back(mesh.data);
+				entry.frames.push_back(mesh.frame);
+				entry.follow.push_back(mesh.follow);
+			}
+			entry.limbs = a_limbs;
+			entry.lastUse = ++linkUses;
+			StoreLink(std::move(entry));
+			return false;
+		}
+
+		// links worked out in the background: the meshes hold only their data and frame (all LinkFresh reads)
+		struct LinkJob
+		{
+			std::vector<Mesh>      meshes;
+			std::vector<PlantLimb> limbs;
+			float                  ms{ 0.0f };
+			std::atomic<bool>      done{ false };
+		};
+		std::vector<std::shared_ptr<LinkJob>> linkJobs;
+		int                                   linkJobLogs{ 0 };
+
+		void StartLink(std::vector<Mesh>&& a_meshes)
+		{
+			const bool running = std::ranges::any_of(linkJobs, [&](const std::shared_ptr<LinkJob>& a_job) {
+				if (a_job->meshes.size() != a_meshes.size()) {
+					return false;
+				}
+				for (std::size_t m = 0; m < a_meshes.size(); ++m) {
+					if (a_job->meshes[m].data != a_meshes[m].data || !SameFrame(a_job->meshes[m].frame, a_meshes[m].frame)) {
+						return false;
+					}
+				}
+				return true;
+			});
+			if (running) {
+				return;
+			}
+			auto job = std::make_shared<LinkJob>();
+			job->meshes = std::move(a_meshes);
+			linkJobs.push_back(job);
+			Background().Post([job] {
+				const auto started = std::chrono::steady_clock::now();
+				LinkFresh(job->meshes, job->limbs);
+				job->ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
+				job->done.store(true, std::memory_order_release);
+			});
+		}
+
+		// finished background links go into the cache (main thread)
+		void DrainLinks()
+		{
+			for (auto it = linkJobs.begin(); it != linkJobs.end();) {
+				auto& job = **it;
+				if (!job.done.load(std::memory_order_acquire)) {
+					++it;
+					continue;
+				}
+				LinkEntry entry;
+				for (auto& mesh : job.meshes) {
+					entry.data.emplace_back(mesh.data);
+					entry.frames.push_back(mesh.frame);
+					entry.follow.push_back(std::move(mesh.follow));
+				}
+				entry.limbs = std::move(job.limbs);
+				entry.lastUse = ++linkUses;
+				if (linkJobLogs < 40) {
+					++linkJobLogs;
+					logs::debug("branches: worked out in the background how the leaves of a model hang on its branches ({} meshes, {:.1f} ms)", job.meshes.size(), job.ms);
+				}
+				StoreLink(std::move(entry));
+				it = linkJobs.erase(it);
+			}
+		}
+
 		// the copy that draws the bits: the same mesh, every vertex folded away but the flying pieces
 		bool MakeBitsLayer(Mesh& a_mesh, RE::NiNode* a_root)
 		{
@@ -2178,7 +2589,7 @@ namespace Branches
 			const auto desc = a_mesh.gpu ? a_mesh.flatDesc : own->vertexDesc;
 			auto* const index = a_mesh.gpu ? reinterpret_cast<REX::W32::ID3D11Buffer*>(a_mesh.flatIndex) : own->indexBuffer;
 			if (!MakeLayer(a_mesh.bitsLayer, a_root, source, sourceTri, a_mesh.local, desc, index, data.count, triangles, shader, data.RawBound(), a_mesh.desc,
-					a_mesh.bitsBytes)) {
+					a_mesh.bitsBytes, data.indices)) {
 				return false;
 			}
 			if (a_mesh.gpu) {
@@ -2222,7 +2633,8 @@ namespace Branches
 		if (!root || !Device()) {
 			return nullptr;
 		}
-		PlantPtr plant(new Plant);
+		const auto started = std::chrono::steady_clock::now();
+		PlantPtr   plant(new Plant);
 		++attached;  // the deleter takes it back
 		plant->root = RE::NiPointer<RE::NiNode>(root);
 		plant->wall = a_wall;
@@ -2231,7 +2643,11 @@ namespace Branches
 		// first the list (our copies are added under the root while we go); what isn't used goes to the log once per model
 		std::vector<RE::BSGeometry*> geometries;
 		std::string                  skipped;
+		bool                         probing = false;
 		auto note = [&](RE::BSGeometry* a_geometry, std::string_view a_why) {
+			if (probing) {
+				return;
+			}
 			skipped += std::format("{}'{}': {}", skipped.empty() ? "" : "; ", a_geometry->name.c_str(), a_why);
 		};
 		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) {
@@ -2245,113 +2661,153 @@ namespace Branches
 			return RE::BSVisit::BSVisitControl::kContinue;
 		});
 
-		for (auto* const geometry : geometries) {
-			if (plant->meshes.size() >= kMaxMeshes) {
-				note(geometry, "too many meshes in one plant");
-				continue;
+		// First a quick look that makes nothing: is this model's slow work (its meshes split into pieces, its leaves linked
+		// to their branches) done? If not, it starts in the background and the plant is tried again next frame.
+		attachWaiting = false;
+		DrainLinks();
+		std::vector<Mesh> probe;
+		bool              waiting = false;
+		for (int pass = 0; pass < 2; ++pass) {
+			probing = pass == 0;
+			if (pass == 1) {
+				if (waiting) {
+					attachWaiting = true;
+					return nullptr;
+				}
+				if (!probe.empty() && !FindLink(probe)) {
+					StartLink(std::move(probe));
+					attachWaiting = true;
+					return nullptr;
+				}
 			}
-			if (Ground(geometry)) {
-				note(geometry, "rock or ground part, stays still");
-				continue;
-			}
-			auto&       runtime = geometry->GetGeometryRuntimeData();
-			auto* const tri = runtime.rendererData;
-			auto* const skinPartition = runtime.skinInstance ? runtime.skinInstance->skinPartition.get() : nullptr;
-			const bool  skinned = runtime.skinInstance || runtime.vertexDesc.HasFlag(Vertex::VF_SKINNED) ||
-			                     (tri && tri->vertexDesc.HasFlag(Vertex::VF_SKINNED));
-			const auto  shapeCount = static_cast<RE::BSTriShape*>(geometry)->GetTrishapeRuntimeData().vertexCount;
-			Mesh        mesh;
-			if (FarLevel(geometry, a_root)) {
-				note(geometry, "far detail level (the LOD0 next to it is parted)");
-				continue;
-			}
-			mesh.active = Shown(geometry, a_root);
-			if (!mesh.active && switchLogs++ < 10) {
-				// parted anyway: the copies sit next to their source, so the game's own switch picks what is drawn
-				logs::debug("branches: mesh '{}' looks like a hidden detail level ({}), parted anyway", geometry->name.c_str(), SwitchState(geometry, a_root));
-			}
+			for (auto* const geometry : geometries) {
+				if ((probing ? probe.size() : plant->meshes.size()) >= kMaxMeshes) {
+					note(geometry, "too many meshes in one plant");
+					continue;
+				}
+				if (Ground(geometry)) {
+					note(geometry, "rock or ground part, stays still");
+					continue;
+				}
+				auto&       runtime = geometry->GetGeometryRuntimeData();
+				auto* const tri = runtime.rendererData;
+				auto* const skinPartition = runtime.skinInstance ? runtime.skinInstance->skinPartition.get() : nullptr;
+				const bool  skinned = runtime.skinInstance || runtime.vertexDesc.HasFlag(Vertex::VF_SKINNED) ||
+				                     (tri && tri->vertexDesc.HasFlag(Vertex::VF_SKINNED));
+				const auto  shapeCount = static_cast<RE::BSTriShape*>(geometry)->GetTrishapeRuntimeData().vertexCount;
+				Mesh        mesh;
+				if (FarLevel(geometry, a_root)) {
+					note(geometry, "far detail level (the LOD0 next to it is parted)");
+					continue;
+				}
+				mesh.active = Shown(geometry, a_root);
+				if (!mesh.active && !probing && switchLogs++ < 10) {
+					// parted anyway: the copies sit next to their source, so the game's own switch picks what is drawn
+					logs::debug("branches: mesh '{}' looks like a hidden detail level ({}), parted anyway", geometry->name.c_str(), SwitchState(geometry, a_root));
+				}
 
-			if (skinned && runtime.skinInstance && skinPartition) {
-				if (!AttachSkinned(mesh, root, geometry)) {
-					note(geometry, "animated, see the line above");
-					continue;
-				}
-			} else {
-				if (skinned || !tri || !tri->vertexBuffer || !tri->indexBuffer) {
-					note(geometry, std::format("skin {} partition {} renderer data {} vertex buffer {} skinned flag {} vertices {}", runtime.skinInstance ? "yes" : "no",
-						skinPartition ? "yes" : "no", tri ? "yes" : "no", tri && tri->vertexBuffer ? "yes" : "no", skinned ? "yes" : "no", shapeCount));
-					continue;
-				}
-				if (!tri->rawVertexData) {
-					note(geometry, "no CPU copy of its vertices");
-					if (!cpuMissing.exchange(true)) {
-						logs::info("branches: a mesh ({}) has no CPU copy of its vertices, it only leans as a whole", geometry->name.c_str());
-					}
-					continue;
-				}
-				const std::uint32_t count = shapeCount;
-				if (count == 0 || count > kMaxVertices || !UnderRoot(geometry, a_root, mesh.local)) {
-					note(geometry, std::format("{} vertices", count));
-					continue;
-				}
-				D3D11_BUFFER_DESC indexDesc{};
-				D3D(tri->vertexBuffer)->GetDesc(&mesh.desc);
-				D3D(tri->indexBuffer)->GetDesc(&indexDesc);
-				const std::uint32_t indexCount = std::min<std::uint32_t>(static_cast<RE::BSTriShape*>(geometry)->GetTrishapeRuntimeData().triangleCount * 3u, indexDesc.ByteWidth / 2u);
-				std::vector<std::vector<std::uint16_t>> indices;
-				if (tri->rawIndexData && indexCount >= 3) {
-					indices.emplace_back(tri->rawIndexData, tri->rawIndexData + indexCount);
-					if (std::ranges::any_of(indices[0], [&](std::uint16_t a_i) { return a_i >= count; })) {
-						indices.clear();
-					}
-				}
-				mesh.data = DataOf(geometry, tri->rawVertexData, tri->vertexDesc, count, mesh.desc.ByteWidth, indices, &geometry->GetModelData().modelBound,
-					Woody(geometry), &mesh.local.rotate);
-				if (!mesh.data) {
-					note(geometry, "vertex layout not understood");
-					continue;
-				}
-				mesh.frame = Frame(mesh.local, *mesh.data);
-				// a part mostly under the plant's foot (a nirnroot's bulb and roots): the ground holds it
-				if (!a_wall && !mesh.data->pos.empty()) {
-					const auto&  r = mesh.frame.rotate.entry;
-					std::size_t  below = 0;
-					for (const auto& p : mesh.data->pos) {
-						const float z = mesh.frame.translate.z + mesh.frame.scale * (r[2][0] * p.x + r[2][1] * p.y + r[2][2] * p.z);
-						below += z < -2.0f ? 1 : 0;
-					}
-					if (below * 10 >= mesh.data->pos.size() * 6) {
-						note(geometry, "under the ground, stays still");
+				if (skinned && runtime.skinInstance && skinPartition) {
+					if (!AttachSkinned(mesh, root, geometry, probing)) {
+						waiting = waiting || (probing && dataPending);
+						note(geometry, "animated, see the line above");
 						continue;
 					}
+				} else {
+					if (skinned || !tri || !tri->vertexBuffer || !tri->indexBuffer) {
+						note(geometry, std::format("skin {} partition {} renderer data {} vertex buffer {} skinned flag {} vertices {}", runtime.skinInstance ? "yes" : "no",
+							skinPartition ? "yes" : "no", tri ? "yes" : "no", tri && tri->vertexBuffer ? "yes" : "no", skinned ? "yes" : "no", shapeCount));
+						continue;
+					}
+					if (!tri->rawVertexData) {
+						note(geometry, "no CPU copy of its vertices");
+						if (!cpuMissing.exchange(true)) {
+							logs::info("branches: a mesh ({}) has no CPU copy of its vertices, it only leans as a whole", geometry->name.c_str());
+						}
+						continue;
+					}
+					const std::uint32_t count = shapeCount;
+					if (count == 0 || count > kMaxVertices || !UnderRoot(geometry, a_root, mesh.local)) {
+						note(geometry, std::format("{} vertices", count));
+						continue;
+					}
+					D3D11_BUFFER_DESC indexDesc{};
+					D3D(tri->vertexBuffer)->GetDesc(&mesh.desc);
+					D3D(tri->indexBuffer)->GetDesc(&indexDesc);
+					const std::uint32_t indexCount = std::min<std::uint32_t>(static_cast<RE::BSTriShape*>(geometry)->GetTrishapeRuntimeData().triangleCount * 3u, indexDesc.ByteWidth / 2u);
+					std::vector<std::vector<std::uint16_t>> indices;
+					if (tri->rawIndexData && indexCount >= 3) {
+						indices.emplace_back(tri->rawIndexData, tri->rawIndexData + indexCount);
+						if (std::ranges::any_of(indices[0], [&](std::uint16_t a_i) { return a_i >= count; })) {
+							indices.clear();
+						}
+					}
+					mesh.data = DataOf(geometry, tri->rawVertexData, tri->vertexDesc, count, mesh.desc.ByteWidth, indices, &geometry->GetModelData().modelBound,
+						Woody(geometry), &mesh.local.rotate, true);
+					if (!mesh.data && dataPending) {
+						waiting = true;
+						continue;
+					}
+					if (!mesh.data) {
+						note(geometry, "vertex layout not understood");
+						continue;
+					}
+					mesh.frame = Frame(mesh.local, *mesh.data);
+					// a part mostly under the plant's foot (a nirnroot's bulb and roots): the ground holds it
+					if (!a_wall && !mesh.data->pos.empty()) {
+						const auto&  r = mesh.frame.rotate.entry;
+						std::size_t  below = 0;
+						for (const auto& p : mesh.data->pos) {
+							const float z = mesh.frame.translate.z + mesh.frame.scale * (r[2][0] * p.x + r[2][1] * p.y + r[2][2] * p.z);
+							below += z < -2.0f ? 1 : 0;
+						}
+						if (below * 10 >= mesh.data->pos.size() * 6) {
+							note(geometry, "under the ground, stays still");
+							continue;
+						}
+					}
+					const std::size_t used = static_cast<std::size_t>(count) * mesh.data->stride;
+					if (used > mesh.desc.ByteWidth) {
+						note(geometry, "vertices bigger than the buffer");
+						continue;  // not the layout we expect
+					}
+					if (probing) {
+						Mesh light;
+						light.data = mesh.data;
+						light.frame = mesh.frame;
+						probe.push_back(std::move(light));
+						continue;
+					}
+					mesh.desc.Usage = D3D11_USAGE_DEFAULT;
+					mesh.desc.CPUAccessFlags = 0;
+					mesh.bytes.assign(mesh.desc.ByteWidth, 0);
+					std::memcpy(mesh.bytes.data(), tri->rawVertexData, used);
+					mesh.oldBound = geometry->GetModelData().modelBound;
+					mesh.geometry = RE::NiPointer<RE::BSGeometry>(geometry);
+					mesh.shared = tri;
+					mesh.own = static_cast<TriShape*>(RE::malloc(sizeof(TriShape)));
+					std::memcpy(mesh.own, tri, sizeof(TriShape));
+					mesh.own->vertexBuffer = nullptr;
+					mesh.own->refCount = 1;
+					D3D(mesh.own->indexBuffer)->AddRef();
 				}
-				const std::size_t used = static_cast<std::size_t>(count) * mesh.data->stride;
-				if (used > mesh.desc.ByteWidth) {
-					note(geometry, "vertices bigger than the buffer");
-					continue;  // not the layout we expect
-				}
-				mesh.desc.Usage = D3D11_USAGE_DEFAULT;
-				mesh.desc.CPUAccessFlags = 0;
-				mesh.bytes.assign(mesh.desc.ByteWidth, 0);
-				std::memcpy(mesh.bytes.data(), tri->rawVertexData, used);
-				mesh.oldBound = geometry->GetModelData().modelBound;
-				mesh.geometry = RE::NiPointer<RE::BSGeometry>(geometry);
-				mesh.shared = tri;
-				mesh.own = static_cast<TriShape*>(RE::malloc(sizeof(TriShape)));
-				std::memcpy(mesh.own, tri, sizeof(TriShape));
-				mesh.own->vertexBuffer = nullptr;
-				mesh.own->refCount = 1;
-				D3D(mesh.own->indexBuffer)->AddRef();
-			}
 
-			mesh.frame = Frame(mesh.local, *mesh.data);
-			// rest transform of this mesh: the root's rest, then the nodes below it (they never move)
-			const auto rest = Compose(a_rootRest, mesh.frame);
-			mesh.toModel = rest.rotate.Transpose();
-			mesh.origin = rest.translate;
-			mesh.invScale = rest.scale > 1e-4f ? 1.0f / rest.scale : 1.0f;
-			mesh.bits = a_bits && !mesh.data->chips.empty();
-			plant->meshes.push_back(std::move(mesh));
+				mesh.frame = Frame(mesh.local, *mesh.data);
+				if (probing) {
+					// an animated mesh measured by AttachSkinned
+					Mesh light;
+					light.data = mesh.data;
+					light.frame = mesh.frame;
+					probe.push_back(std::move(light));
+					continue;
+				}
+				// rest transform of this mesh: the root's rest, then the nodes below it (they never move)
+				const auto rest = Compose(a_rootRest, mesh.frame);
+				mesh.toModel = rest.rotate.Transpose();
+				mesh.origin = rest.translate;
+				mesh.invScale = rest.scale > 1e-4f ? 1.0f / rest.scale : 1.0f;
+				mesh.bits = a_bits && !mesh.data->chips.empty();
+				plant->meshes.push_back(std::move(mesh));
+			}
 		}
 		if (!skipped.empty() && skipReports.size() < 40 && skipReports.insert(skipped).second) {
 			logs::debug("branches: plant '{}' ({} of its meshes parted), not parted: {}", a_root->name.c_str(), plant->meshes.size(), skipped);
@@ -2359,7 +2815,13 @@ namespace Branches
 		if (plant->meshes.empty()) {
 			return nullptr;
 		}
-		Link(plant->meshes, plant->limbs);
+		const bool cached = Link(plant->meshes, plant->limbs);
+		if (readyLogs < 60) {
+			++readyLogs;
+			const auto ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
+			logs::debug("branches: plant '{}' ready in {:.1f} ms ({})", a_root->name.c_str(), ms,
+				cached ? "how its leaves hang on its branches known from before" : "worked out how its leaves hang on its branches");
+		}
 		plant->bends.assign(plant->limbs.size(), {});
 		plant->targets.assign(plant->limbs.size(), {});
 		// per model once: how its meshes were read (what moves with what)
@@ -2401,9 +2863,11 @@ namespace Branches
 			return c.burst > 0.0f || (!c.gust && c.amount > 0.3f && c.vel.x * c.vel.x + c.vel.y * c.vel.y > 40.0f * 40.0f);
 		});
 		std::vector<char> swayed(a_plant.meshes.size(), 0);
+		std::vector<char> draws(a_plant.meshes.size(), 0);  // new vertex buffers to write (after every mesh is bent)
 		bool              swaying = false;
 		for (std::size_t m = 0; m < a_plant.meshes.size(); ++m) {
-			if (a_plant.meshes[m].own && UpdateBones(a_plant.meshes[m]) && !a_plant.meshes[m].gpu) {
+			// (a copy put away needs no redraw: the game's mesh sways in its place; its bones are kept for when it's back)
+			if (a_plant.meshes[m].own && UpdateBones(a_plant.meshes[m]) && !a_plant.meshes[m].gpu && a_plant.meshes[m].copyShown) {
 				swayed[m] = 1;
 				swaying = true;
 			}
@@ -2568,7 +3032,7 @@ namespace Branches
 						continue;
 					}
 					// (pushes right at the pivot get a longer lever: no wild turns)
-					const float t = std::asin(std::min(k / std::max(s, pl.lever), std::sin(kMaxBend)));
+					const float t = std::asin(std::min(k / std::max(s, pl.lever), kSinMaxBend));
 					const float w = t * t;
 					axisSum += along.Cross(across / k) * w;
 					weightSum += w;
@@ -2703,7 +3167,7 @@ namespace Branches
 					return false;
 				}
 				a_dir = a_o / k;
-				a_sin = std::min(k / std::max(a_h, 1.0f), std::sin(kMaxBend));
+				a_sin = std::min(k / std::max(a_h, 1.0f), kSinMaxBend);
 				a_cos = std::sqrt(1.0f - a_sin * a_sin);
 				return true;
 			};
@@ -2745,8 +3209,8 @@ namespace Branches
 				}
 				const float hang = std::max({ piece.top.z - piece.anchor.z, piece.radius, 8.0f / data.unit });
 				const float along = o.x * -wallOut.y + o.y * wallOut.x;
-				const float lift = std::asin(std::min(k / hang, std::sin(kWallLift)));
-				const float swing = std::asin(std::clamp(along * 0.6f / hang, -std::sin(kWallSwing), std::sin(kWallSwing)));
+				const float lift = std::asin(std::min(k / hang, kSinWallLift));
+				const float swing = std::asin(std::clamp(along * 0.6f / hang, -kSinWallSwing, kSinWallSwing));
 				return RE::NiPoint2{ lift, swing };
 			};
 
@@ -2802,9 +3266,10 @@ namespace Branches
 				if (angle < 1e-5f) {
 					return turn;
 				}
-				const auto  dir = tilt / angle;
-				const float sn = std::sin(angle);
-				const float cs = std::cos(angle);
+				const auto dir = tilt / angle;
+				float      sn;
+				float      cs;
+				SinCos(angle, sn, cs);
 				// Rodrigues around the axis (-dir.y, dir.x, 0): up tips toward dir
 				const float ax = -dir.y;
 				const float ay = dir.x;
@@ -2866,8 +3331,10 @@ namespace Branches
 			if (reshape) {
 				if (loc.empty() && !anyBend && !mesh.tilting) {
 					mesh.shape = data.pos;
+					mesh.bentNow = false;
 				} else {
-					std::vector<Turn> turns(data.pieces.size());
+					static std::vector<Turn> turns;  // kept between frames: no allocation per mesh per frame
+					turns.assign(data.pieces.size(), Turn{});
 					for (std::size_t j = 0; j < data.pieces.size(); ++j) {
 						turns[j] = turnOf(j);
 					}
@@ -2898,6 +3365,10 @@ namespace Branches
 							out = turns[j].pivot + turns[j].rotate * (p - turns[j].pivot);
 						}
 					}
+					mesh.bentNow = false;
+					for (std::uint32_t i = 0; i < data.count && !mesh.bentNow; ++i) {
+						mesh.bentNow = (mesh.shape[i] - data.pos[i]).SqrLength() > 1e-6f;
+					}
 				}
 				mesh.displaced = !loc.empty() || anyBend || mesh.tilting;
 				if (mesh.tilting) {
@@ -2918,15 +3389,12 @@ namespace Branches
 					show = shows;
 				}
 			}
-			if (show) {
-				Draw(mesh);
-				mesh.drawnShape = mesh.shape;
-			}
+			draws[m] = show ? 1 : 0;
 
 			if (!mesh.bits || mesh.bitsFailed || (!meshFlying && !meshSpawning)) {
 				continue;
 			}
-			const auto    w = Frame(mesh.geometry->world, data);
+			const auto    w = Frame(MeshWorld(mesh), data);
 			RE::NiMatrix3 wInv;
 			const bool    invertible = Invert(w.rotate, wInv) && w.scale > 1e-4f;
 			const auto    restRotate = mesh.toModel.Transpose();  // model -> world without our lean
@@ -3079,6 +3547,32 @@ namespace Branches
 				Bound(mesh.bitsLayer.node.get(), data.RawBound(), std::sqrt(bitsRadius2));
 			}
 		}
+
+		// copies skinned by us are shown only while a branch of the plant is bent (all of them together: they
+		// follow the same bones); at rest the game's own meshes take their place
+		const bool bent = std::ranges::any_of(a_plant.meshes, [](const Mesh& a_m) { return a_m.own && a_m.bentNow; });
+		for (std::size_t m = 0; m < a_plant.meshes.size(); ++m) {
+			auto& mesh = a_plant.meshes[m];
+			if (!mesh.own) {
+				continue;
+			}
+			const bool ours = mesh.hidden && !mesh.gpu;
+			if (ours && !bent) {
+				ShowCopy(mesh, false);
+				mesh.drawnShape.clear();
+				continue;
+			}
+			if (ours && !mesh.copyShown) {
+				draws[m] = 1;  // in the pose the game's mesh has now, then swapped in
+			}
+			if (draws[m]) {
+				Draw(mesh);
+				mesh.drawnShape = mesh.shape;
+			}
+			if (ours) {
+				ShowCopy(mesh, true);
+			}
+		}
 	}
 
 	bool Busy(const Plant& a_plant)
@@ -3125,7 +3619,7 @@ namespace Branches
 				continue;
 			}
 			const auto  at = Skin(mesh, v, p);
-			const auto  w = Frame(mesh.geometry->world, *mesh.data);
+			const auto  w = Frame(MeshWorld(mesh), *mesh.data);
 			a_out = w.translate + w.rotate * (at * w.scale);
 			return true;
 		}
@@ -3172,7 +3666,7 @@ namespace Branches
 				dy -= axis.y * along;
 				if (dx * dx + dy * dy <= reach * reach) {
 					const auto  at = Skin(m, v, m.shape[v]);
-					const auto  w = Frame(m.geometry->world, *m.data);
+					const auto  w = Frame(MeshWorld(m), *m.data);
 					a_out = w.translate + w.rotate * (at * w.scale);
 					return true;
 				}
@@ -3184,6 +3678,7 @@ namespace Branches
 	void Tick()
 	{
 		++frame;
+		DrainLinks();
 		for (auto it = retired.begin(); it != retired.end();) {
 			if (--it->frames <= 0) {
 				Free(*it);
@@ -3191,6 +3686,10 @@ namespace Branches
 			} else {
 				++it;
 			}
+		}
+		// models split in the background for plants that went away before they were ready: dropped after ~10 s
+		if (frame % 300 == 0) {
+			std::erase_if(pendingData, [](const auto& a_e) { return a_e.second->done.load(std::memory_order_acquire) && frame - a_e.second->posted > 600; });
 		}
 		if (cache.size() > kCacheKeep && frame % 300 == 0) {
 			// forget the models nobody used for the longest, keep the ones plants still use
@@ -3207,6 +3706,7 @@ namespace Branches
 		}
 	}
 
+	bool Waiting() { return attachWaiting; }
 	int  Attached() { return attached.load(); }
 	bool CpuCopiesMissing() { return cpuMissing.load(); }
 

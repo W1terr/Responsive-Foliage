@@ -1505,6 +1505,9 @@ namespace Flora
 				}
 				a_b.branchesTried = true;
 				a_b.branches = Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f, a_b.kind == Settings::kIvy);
+				if (!a_b.branches && Branches::Waiting()) {
+					a_b.branchesTried = false;  // its model is still worked out in the background: again next frame
+				}
 				if (a_b.branches) {
 					a_b.shown = { 1e3f, 1e3f };  // update the node: its culling bounds grew
 				}

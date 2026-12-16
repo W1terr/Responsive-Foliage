@@ -90,6 +90,9 @@ namespace Branches
 	// bends and stays where it is while the plant leans
 	bool Ground(RE::BSGeometry* a_geometry);
 
+	// the last Attach returned nothing because its model is still worked out in the background (split into pieces,
+	// leaves linked to branches): try it again next frame
+	bool Waiting();
 	int  Attached();          // plants with their own vertex buffers now
 	bool CpuCopiesMissing();  // a mesh had no CPU vertex copy (parting can't work on it)
 }
