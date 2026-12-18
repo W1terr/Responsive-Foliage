@@ -57,6 +57,15 @@ namespace Settings
 		bool  swings{ true };        // weapon swings near plants shake their branches a little
 		bool  shouts{ true };        // shouts too, farther
 		float gustStrength{ 2.0f };  // how much swings and shouts move the branches
+		bool  spells{ true };         // spells flying past plants or bursting near them move the branches, bits fly
+		float spellStrength{ 1.0f };  // how much
+
+		// walking through tall bushes and branches (the body in them above the hips): you slow down a little, and with
+		// your weapon sheathed you hunch and part them: an arm shields your face under branches, the hands push bushes
+		// aside (Meshes\ResponsiveFoliage\Animations\branches.hkx, plants.hkx)
+		bool  pushAnimation{ true };
+		float slowdown{ 0.15f };        // share of your speed lost, weapon sheathed
+		float combatSlowdown{ 0.05f };  // weapon or spell out, or in a fight
 
 		float maxTreeHeight{ 1000.0f };  // taller trees never bend
 		bool  bigTrees{ true };          // taller trees still part their low branches (no lean)

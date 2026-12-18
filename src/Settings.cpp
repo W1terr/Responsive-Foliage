@@ -53,6 +53,11 @@ namespace Settings
 			a_fn("swings", a_v.swings);
 			a_fn("shouts", a_v.shouts);
 			a_fn("gustStrength", a_v.gustStrength);
+			a_fn("spells", a_v.spells);
+			a_fn("spellStrength", a_v.spellStrength);
+			a_fn("pushAnimation", a_v.pushAnimation);
+			a_fn("slowdown", a_v.slowdown);
+			a_fn("combatSlowdown", a_v.combatSlowdown);
 			a_fn("maxTreeHeight", a_v.maxTreeHeight);
 			a_fn("bigTrees", a_v.bigTrees);
 			a_fn("maxWidth", a_v.maxWidth);
@@ -87,6 +92,9 @@ namespace Settings
 			a_v.maxActors = std::clamp(a_v.maxActors, 0, 30);
 			a_v.actorRange = Step(a_v.actorRange, 100.0f, 500.0f, 5000.0f);
 			a_v.gustStrength = Step(a_v.gustStrength, 0.05f, 0.0f, 3.0f);
+			a_v.spellStrength = Step(a_v.spellStrength, 0.05f, 0.0f, 2.0f);
+			a_v.slowdown = Step(a_v.slowdown, 0.01f, 0.0f, 0.5f);
+			a_v.combatSlowdown = Step(a_v.combatSlowdown, 0.01f, 0.0f, 0.5f);
 			a_v.maxTreeHeight = Step(a_v.maxTreeHeight, 50.0f, 200.0f, 3000.0f);
 			a_v.maxWidth = Step(a_v.maxWidth, 10.0f, 100.0f, 1000.0f);
 		}

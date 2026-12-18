@@ -4,6 +4,7 @@
 #include "Settings.h"
 #include "Snow.h"
 #include "Sounds.h"
+#include "Thicket.h"
 
 namespace
 {
@@ -14,12 +15,14 @@ namespace
 			Flora::Init();
 			Snow::Init();
 			Sounds::Init();
+			Thicket::Init();
 			Menu::Register();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
 			Flora::Clear();
 			Snow::Clear();
+			Thicket::Clear();
 			break;
 		default:
 			break;
@@ -29,7 +32,7 @@ namespace
 
 SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
-	SKSE::Init(a_skse);
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 64 });
 	logs::info("Responsive Foliage {} loading, game {}", SKSE::PluginDeclaration::GetSingleton()->GetVersion().string(),
 		REL::Module::get().version().string());
 	Settings::Load();

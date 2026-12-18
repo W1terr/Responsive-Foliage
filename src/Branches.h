@@ -42,8 +42,8 @@ namespace Branches
 	// the meshes of a plant's 3D that can be deformed (plain triangle shapes, not skinned, with a CPU vertex copy);
 	// nullptr if none. a_rootRest = the root's world transform without any lean of ours.
 	// a_bits: small pieces may fall off; a_wall: ivy on a wall (each leaf lifts off the wall about its top instead of
-	// being pushed aside, which would push it into the wall)
-	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall = false);
+	// being pushed aside, which would push it into the wall); a_tree: a tree (its solid meshes are bark: the trunk stays)
+	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall = false, bool a_tree = false);
 
 	// falling bits: the plant's own small pieces (leaves, petals) knocked off by someone walking through: they fly,
 	// drift on the wind, land and shrink away after a few seconds, then grow back in their place on the plant
@@ -66,6 +66,10 @@ namespace Branches
 	// true if a leaf or branch of the plant (its unbent shape) is inside a_contact's body itself, between its knees and
 	// its head, not just in the parted area around it; a_out = one such point where it is drawn now (world)
 	bool Touches(const Plant& a_plant, const Contact& a_contact, RE::NiPoint3& a_out);
+
+	// true if leaves or branches of the plant (its unbent shape) are around a_contact's body between a_low and a_high
+	// (shares of its height above its feet) within a_contact.radius: walking through foliage chest or hip high
+	bool Engulfs(const Plant& a_plant, const Contact& a_contact, float a_low, float a_high);
 
 	void Tick();  // once per frame: frees retired buffers
 

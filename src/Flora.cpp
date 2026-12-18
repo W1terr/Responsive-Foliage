@@ -3,6 +3,7 @@
 #include "Branches.h"
 #include "Perf.h"
 #include "Snow.h"
+#include "Thicket.h"
 #include "Sounds.h"
 
 // How it works
@@ -46,6 +47,7 @@ namespace Flora
 		constexpr float kSpringiness = 0.35f;      // 0: stands up without swinging past, 1: sways a few times
 		constexpr float kHangReturnTime = 1.6f;    // hanging vines swing back slower
 		constexpr float kHangSpringiness = 0.8f;   // and sway to and fro a few times, like a pendulum
+		constexpr std::size_t kMaxWakes = 3;       // spells moving one plant's branches at once
 
 		struct BaseInfo
 		{
@@ -148,6 +150,26 @@ namespace Flora
 				bool         used{ false };
 			};
 			Gust                gust;
+
+			// a spell flying past or bursting nearby: a body of air for the branches, pushed aside for a moment, then let go
+			// (they whip back and swing past rest on their own springs)
+			struct Wake
+			{
+				Branches::Contact contact;
+				float             delay{ 0.0f };     // seconds until the spell gets here
+				float             hold{ 0.15f };     // seconds the branches are held aside
+				float             strength{ 1.0f };  // how far (contact amount)
+				float             age{ 0.0f };
+				float             vel{ 0.0f };
+				RE::NiPoint2      swayDir;           // the whole plant sways this way when it gets here ...
+				float             sway{ 0.0f };      // ... this much (0: not)
+				float             swayHeight{ 0.0f };
+				float             pulseAt{ 0.0f };   // streams: when the plant was last swayed
+				bool              blast{ false };
+				bool              stream{ false };   // flames or frost pouring through it: held while they do
+				bool              started{ false };
+			};
+			std::vector<Wake>   wakes;
 			Branches::PlantPtr  branches;
 			bool                branchesTried{ false };
 			Kind                kind{ Settings::kOther };
@@ -167,6 +189,9 @@ namespace Flora
 		std::unordered_set<RE::FormID>                          nearLogged;  // detailed log: references next to you already listed
 		std::unordered_map<RE::FormID, bool>                    scripted;    // per reference: a script is placed on it (asked once)
 		std::vector<Candidate>                                  nearList;
+		std::vector<Candidate>                                  scannedPlants;  // every plant the last scan found
+		float                                                   scannedRadius{ 0.0f };
+		std::uint32_t                                           scanRevision{ 0 };
 		std::vector<Mover>                                      movers;
 		std::vector<Mover>                                      previous;  // movers before the last gather (kept state)
 		std::unordered_map<RE::FormID, Bent>                    bent;
@@ -295,6 +320,42 @@ namespace Flora
 			return is;
 		}
 
+		// a hanging model whose meshes or leaf textures are named for ivy or vines (High Quality Ivy Replacer turns the Reach
+		// cliff ferns, landscape\plants\reachfern*.nif, into ivy hanging from beams: shape 'reach_ivy02')
+		bool HangingFoliageInside(RE::NiAVObject* a_loaded)
+		{
+			// most of it must be those leaves: a cliff or a cave wall with some ivy cards on it stays still
+			double total = 0.0;
+			double ivy = 0.0;
+			RE::BSVisit::TraverseScenegraphGeometries(a_loaded, [&](RE::BSGeometry* a_geometry) {
+				auto&       runtime = a_geometry->GetGeometryRuntimeData();
+				double      count = 0.0;
+				if (a_geometry->GetType() == RE::BSGeometry::Type::kTriShape) {
+					count = static_cast<RE::BSTriShape*>(a_geometry)->GetTrishapeRuntimeData().vertexCount;
+				}
+				if (count <= 0.0) {
+					auto* const skin = runtime.skinInstance.get();
+					auto* const partition = skin ? skin->skinPartition.get() : nullptr;
+					count = partition && partition->vertexCount > 0 ? partition->vertexCount : 300.0;
+				}
+				total += count;
+				auto* const lighting = netimmerse_cast<RE::BSLightingShaderProperty*>(runtime.shaderProperty.get());
+				auto* const material = lighting ? static_cast<RE::BSLightingShaderMaterialBase*>(lighting->material) : nullptr;
+				const char* texture = material && material->textureSet ? material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
+				// only cut-out leaves: a rope or chain named "vine..." is no foliage
+				const bool cutOut = runtime.alphaProperty && runtime.alphaProperty->GetAlphaTesting();
+				const auto says = [](const std::string& a_text) {
+					return HasAny(a_text, { "ivy", "creeper", "liana" }) ||
+					       (a_text.find("vine") != std::string::npos && !HasAny(a_text, { "ravine", "divine" }));
+				};
+				if (cutOut && (says(Lower(a_geometry->name.c_str())) || (texture && says(Lower(texture))))) {
+					ivy += count;
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			return total > 0.0 && ivy >= 0.6 * total;
+		}
+
 		// a_ref: a loaded reference of a_base, measured when the record has no object bounds; a_retry: decide again
 		// later (no bounds and nothing loaded to measure yet)
 		BaseInfo Classify(RE::TESBoundObject* a_base, RE::TESObjectREFR* a_ref, std::string& a_why, bool& a_retry)
@@ -357,17 +418,29 @@ namespace Flora
 			const auto path = Lower(model);
 			const auto file = std::string_view(path).substr(path.find_last_of('\\') == std::string::npos ? 0 : path.find_last_of('\\') + 1);
 			// ivy on walls (vanilla Architecture\Farmhouse\Ivy01..03 and their variants): its leaves lift off the wall
-			// where someone brushes past. Walls and fences that come with ivy grown on them stay still
-			const bool ivy = HasAny(file, { "ivy" }) && !HasAny(file, { "wall", "fence", "house", "bridge", "gate", "door", "tower", "stone", "arch", "ruin" });
+			// where someone brushes past. Walls and fences that come with ivy grown on them stay still. A tree or bush with
+			// ivy grown on it (WardenWood) stands on its base like any tree: it is that tree, not wall ivy (as wall ivy every
+			// piece swung from its top, the trunk too, and the whole tree wobbled)
+			const float depth = std::min(info.max.x - info.min.x, info.max.y - info.min.y);
+			const bool  hangs = info.min.z < -(0.3f * height + 10.0f);
+			const bool  flat = depth < 0.3f * width && depth < 40.0f;
+			const bool  ivy = HasAny(file, { "ivy" }) && !HasAny(file, { "wall", "fence", "house", "bridge", "gate", "door", "tower", "stone", "arch", "ruin" }) &&
+			                 (hangs || flat || (type != RE::FormType::Tree && height <= 400.0f));
 			// hanging moss, vines and roots: their origin is not at their base. They swing from their top, unless they lie
 			// flat against a wall (then they are wall ivy too); other things like that (cliff ferns, lanterns) stay still
-			if (ivy || info.min.z < -(0.3f * height + 10.0f)) {
-				const float depth = std::min(info.max.x - info.min.x, info.max.y - info.min.y);
+			if (ivy || hangs) {
 				const bool  named = ivy || (HasAny(path, { "hanging", "vine", "ivy", "moss", "roots", "liana", "creeper" }) &&
 				                              !HasAny(path, { "architecture\\", "furniture\\", "clutter\\", "effects\\", "lod\\", "weapons\\", "armor\\",
 												  "actors\\", "lantern", "chain", "rope", "bone", "banner", "cobweb", "spiderweb", "mosscover", "brazier",
 												  "cage" }));
-				if (!named) {
+				const bool excluded = HasAny(path, { "architecture\\", "furniture\\", "clutter\\", "effects\\", "lod\\", "weapons\\", "armor\\", "actors\\",
+					"lantern", "chain", "rope", "banner", "cobweb", "spiderweb", "brazier", "cage" });
+				if (!named && (excluded || !loaded)) {
+					if (!loaded && !excluded) {
+						a_why = "model not loaded yet";
+						a_retry = true;
+						return info;
+					}
 					a_why = "origin not at its base (hangs or grows out of a wall)";
 					return info;
 				}
@@ -376,11 +449,16 @@ namespace Flora
 					a_retry = true;
 					return info;
 				}
+				// not named so by its file: its meshes or leaf textures may be (ivy models put in place of other plants)
+				if (!named && !HangingFoliageInside(loaded)) {
+					a_why = "origin not at its base (hangs or grows out of a wall)";
+					return info;
+				}
 				if (Branches::LookOf(loaded).water) {
 					a_why = "has a water surface";
 					return info;
 				}
-				info.kind = ivy || (depth < 0.3f * width && depth < 40.0f) ? Settings::kIvy : Settings::kHanging;
+				info.kind = ivy || flat ? Settings::kIvy : Settings::kHanging;
 				info.plant = true;
 				a_why = Settings::kKindNames[info.kind];
 				return info;
@@ -476,8 +554,9 @@ namespace Flora
 					return info;
 				}
 			}
-			// unnamed tall ones are trees: they keep to the tree height limit instead of leaning whole
-			if (info.kind == Settings::kOther && height > 600.0f) {
+			// unnamed tall ones are trees: they keep to the tree height limit instead of leaning whole (and so are tall
+			// ones named only by what grows on them, "ivy" or "vine")
+			if ((info.kind == Settings::kOther || info.kind == Settings::kPlants) && height > 600.0f) {
 				info.kind = Settings::kTrees;
 			}
 			if (produces && info.kind == Settings::kPlants) {
@@ -974,6 +1053,10 @@ namespace Flora
 				std::scoped_lock guard(nearbyLock);
 				nearbyShown = std::move(listed);
 			}
+			// every plant found: spells use them too (no second search of the cells)
+			scannedPlants = found;
+			scannedRadius = radius;
+			++scanRevision;
 			if (movers.empty()) {
 				return;
 			}
@@ -1014,37 +1097,6 @@ namespace Flora
 			m.entry[1][2] = a_lean.y;
 			m.entry[2][2] = std::sqrt(1.0f - k2);
 			return m;
-		}
-
-		// world transforms and bounds only, parents first: NiAVObject::Update would also run the plant's animation
-		// controllers at time 0 (its leaves' wind animation stood still while the plant leaned)
-		void UpdateTransforms(RE::NiAVObject* a_object, RE::NiUpdateData& a_data)
-		{
-			a_object->UpdateWorldData(&a_data);
-			if (auto* const node = a_object->AsNode()) {
-				for (auto& child : node->GetChildren()) {
-					if (child) {
-						UpdateTransforms(child.get(), a_data);
-					}
-				}
-			}
-			a_object->UpdateWorldBound();
-		}
-
-		void UpdateNode(RE::NiAVObject* a_root, float a_inflate)
-		{
-			RE::NiUpdateData data;
-			data.time = 0.0f;
-			data.flags = RE::NiUpdateData::Flag::kDisableCollision;
-			UpdateTransforms(a_root, data);
-			if (a_inflate > 1.0f) {
-				// culling spheres don't know about the shear: grow them so leaning tops aren't cut at the screen edge
-				RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) {
-					a_geometry->worldBound.radius *= a_inflate;
-					return RE::BSVisit::BSVisitControl::kContinue;
-				});
-				a_root->worldBound.radius *= a_inflate;
-			}
 		}
 
 		// a_node and every node above it up to a_top hold the sphere (culling is done from the top down)
@@ -1156,6 +1208,37 @@ namespace Flora
 			a_out.scale = 1.0f / a_t.scale;
 			a_out.translate = (a_out.rotate * a_t.translate) * -a_out.scale;
 			return true;
+		}
+
+		// world transforms and bounds only, parents first: NiAVObject::Update would also run the plant's animation
+		// controllers at time 0 (its leaves' wind animation stood still while the plant leaned)
+		void UpdateTransforms(RE::NiAVObject* a_object, RE::NiUpdateData& a_data)
+		{
+			a_object->UpdateWorldData(&a_data);
+			if (auto* const node = a_object->AsNode()) {
+				for (auto& child : node->GetChildren()) {
+					if (child) {
+						UpdateTransforms(child.get(), a_data);
+					}
+				}
+			}
+			a_object->UpdateWorldBound();
+		}
+
+		void UpdateNode(RE::NiAVObject* a_root, float a_inflate)
+		{
+			RE::NiUpdateData data;
+			data.time = 0.0f;
+			data.flags = RE::NiUpdateData::Flag::kDisableCollision;
+			UpdateTransforms(a_root, data);
+			if (a_inflate > 1.0f) {
+				// culling spheres don't know about the shear: grow them so leaning tops aren't cut at the screen edge
+				RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) {
+					a_geometry->worldBound.radius *= a_inflate;
+					return RE::BSVisit::BSVisitControl::kContinue;
+				});
+				a_root->worldBound.radius *= a_inflate;
+			}
 		}
 
 		bool Same(const RE::NiTransform& a_a, const RE::NiTransform& a_b)
@@ -1428,6 +1511,90 @@ namespace Flora
 			c.vel = a_m.vel;
 		}
 
+		// ---- walking through: tall foliage around your hips and chest (Thicket slows you and moves your arms)
+
+		constexpr float kThicketInterval = 0.1f;  // seconds between checks
+		constexpr float kThicketLow = 0.42f;      // foliage between your hips ...
+		constexpr float kThicketHigh = 0.9f;      // ... and your shoulders (shares of your height)
+		constexpr float kThicketReach = 1.6f;     // within this times your body's radius (where the arms are)
+		float           sinceThicket{ 0.0f };
+
+		// your body is in a bush, a young tree, hanging vines or the low branches of a big tree that reach above your hips;
+		// trees and vines (branches: an arm shields the face) win over bushes and other plants (the hands push low)
+		Thicket::Contact InThicket(const Mover& a_m)
+		{
+			Thicket::Contact result;
+			const float      hips = a_m.pos.z + a_m.height * kThicketLow;
+			const float      shoulders = a_m.pos.z + a_m.height * kThicketHigh;
+			const auto       found = [&](const Candidate& a_c, bool a_branches) {
+				result.inside = true;
+				if (a_branches) {
+					// how far to your right the plant stands (its middle; for a big tree its trunk)
+					result.branches = true;
+					result.side = (a_c.center.x - a_m.pos.x) * a_m.axis.y - (a_c.center.y - a_m.pos.y) * a_m.axis.x;
+				}
+			};
+			for (const auto& c : nearList) {
+				if (c.grass || c.kind == Settings::kIvy || !tuning.kinds[c.kind].enabled || !HeightMeets(c, a_m)) {
+					continue;
+				}
+				const bool hanging = c.kind == Settings::kHanging;
+				const bool branches = hanging || c.kind == Settings::kTrees;
+				if (result.inside && !branches) {
+					continue;  // already in bushes: only branches can still change what you do
+				}
+				if (hanging ? (c.center.z > shoulders || c.topZ < hips) : c.center.z + c.height < hips) {
+					continue;  // all of it below your hips, or hanging above your head
+				}
+				const auto  from = FromBody(a_m, c.center);
+				const float d2 = from.x * from.x + from.y * from.y;
+				const float reach = c.fullRadius + a_m.radius * kThicketReach;
+				if (d2 > reach * reach) {
+					continue;
+				}
+				// a plant with its own copy: its leaves and branches tell (a big tree's trunk doesn't count)
+				if (const auto it = bent.find(c.id); it != bent.end() && it->second.branches) {
+					Branches::Contact contact;
+					contact.feet = a_m.pos;
+					contact.radius = a_m.radius * kThicketReach;
+					contact.axis = a_m.axis;
+					contact.half = a_m.half;
+					contact.height = a_m.height;
+					if (Branches::Engulfs(*it->second.branches, contact, kThicketLow, kThicketHigh)) {
+						found(c, branches);
+						if (branches) {
+							return result;
+						}
+					}
+					continue;
+				}
+				if (c.big || hanging) {
+					continue;  // no copy to look at: only well inside a bush or a young tree counts
+				}
+				const float core = c.fullRadius / std::max(tuning.reach, 0.05f) * 0.6f + a_m.radius * 0.5f;
+				if (d2 < core * core) {
+					found(c, branches);
+					if (branches) {
+						return result;
+					}
+				}
+			}
+			return result;
+		}
+
+		void CheckThicket(float a_dt)
+		{
+			sinceThicket += a_dt;
+			if (sinceThicket < kThicketInterval) {
+				return;
+			}
+			sinceThicket = 0.0f;
+			auto* const player = RE::PlayerCharacter::GetSingleton();
+			const auto  me = player ? player->GetHandle() : RE::ActorHandle{};
+			const auto  m = std::ranges::find(movers, me, &Mover::handle);  // not there while riding
+			Thicket::Report(m != movers.end() && m->valid ? InThicket(*m) : Thicket::Contact{});
+		}
+
 		// contact springs: in while touched, back (with springiness) after; true while any is in use
 		bool SpringSlots(Bent& a_b, float a_dt)
 		{
@@ -1504,7 +1671,8 @@ namespace Flora
 					--attachBudget;
 				}
 				a_b.branchesTried = true;
-				a_b.branches = Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f, a_b.kind == Settings::kIvy);
+				a_b.branches = Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f, a_b.kind == Settings::kIvy,
+					a_b.kind == Settings::kTrees);
 				if (!a_b.branches && Branches::Waiting()) {
 					a_b.branchesTried = false;  // its model is still worked out in the background: again next frame
 				}
@@ -1513,7 +1681,7 @@ namespace Flora
 				}
 			}
 			if (a_b.branches) {
-				std::array<Branches::Contact, 4> contacts{};
+				std::array<Branches::Contact, 4 + kMaxWakes> contacts{};
 				std::size_t                      n = 0;
 				for (const auto& slot : a_b.slots) {
 					if (slot.used) {
@@ -1523,6 +1691,12 @@ namespace Flora
 				if (GustActive(a_b) && a_b.gust.burst > 0.0f) {
 					contacts[n++] = GustContact(a_b);
 					a_b.gust.burst = 0.0f;  // shaken loose once
+				}
+				for (auto& wake : a_b.wakes) {
+					if (wake.started && n < contacts.size()) {
+						contacts[n++] = wake.contact;
+						wake.contact.burst = 0.0f;  // knocked loose once
+					}
 				}
 				const Branches::BitTuning bits{ tuning.particles, tuning.particleLife, tuning.particleSize };
 				// bushes and young trees: stiffer, longer branches, pushed further so it shows
@@ -1849,18 +2023,17 @@ namespace Flora
 		}
 
 		// a gust reaches a plant: its branches sway away along a_dir, a few bits come loose, the plant sways a little
-		void Hit(const Candidate& a_c, RE::NiPoint2 a_dir, float a_power, bool a_shout, float a_height, bool a_bits)
+		// a_scale: the gust strength (spells have their own strength, already in a_power)
+		void HitBent(Bent& a_b, RE::NiPoint2 a_dir, float a_power, bool a_shout, float a_height, bool a_bits, float a_scale = -1.0f)
 		{
-			auto* const b = BentFor(a_c);
-			if (!b) {
-				return;
-			}
+			auto* const b = &a_b;
 			auto&       g = b->gust;
-			const float power = std::clamp(a_power, 0.0f, 1.0f) * tuning.gustStrength;
+			const float scale = a_scale >= 0.0f ? a_scale : tuning.gustStrength;
+			const float power = std::clamp(a_power, 0.0f, 1.0f) * scale;
 			// the push adds to what is left of earlier ones (a combo keeps it swaying, never jerks it), up to a limit
 			const float tilt = (a_shout ? kShoutTilt : kSwingTilt) * kPulseGain;
 			g.pulse += a_dir * (tilt * power);
-			const float limit = kShoutTilt * kPulseGain * std::max(tuning.gustStrength, 0.1f);
+			const float limit = kShoutTilt * kPulseGain * std::max(scale, 0.1f);
 			if (const float len = std::sqrt(g.pulse.x * g.pulse.x + g.pulse.y * g.pulse.y); len > limit) {
 				g.pulse *= limit / len;
 			}
@@ -1868,11 +2041,18 @@ namespace Flora
 			g.drift = std::max(g.used ? g.drift : 0.0f, a_shout ? 90.0f : 30.0f);
 			// a swing reaches about as high as the one swinging, a shout the whole plant
 			g.top = std::max(g.used ? g.top : 0.0f, a_shout ? 1e5f : a_height * 1.5f);
-			if (a_bits && tuning.particles > 0.0f && tuning.parting > 0.0f && !a_c.grass && !a_c.big) {
+			if (a_bits && tuning.particles > 0.0f && tuning.parting > 0.0f && !b->grass && !b->big) {
 				g.burst += power * (a_shout ? Random(1.0f, 2.5f) : Random(0.3f, 1.0f));
 				g.bits = true;
 			}
 			g.used = true;
+		}
+
+		void Hit(const Candidate& a_c, RE::NiPoint2 a_dir, float a_power, bool a_shout, float a_height, bool a_bits)
+		{
+			if (auto* const b = BentFor(a_c)) {
+				HitBent(*b, a_dir, a_power, a_shout, a_height, a_bits);
+			}
 		}
 
 		float WeaponReach(RE::Actor* a_actor)
@@ -1884,6 +2064,35 @@ namespace Flora
 				}
 			}
 			return std::clamp(reach, 0.5f, 2.0f);
+		}
+
+		void AddWake(Bent& a_b, const Bent::Wake& a_wake);
+
+		constexpr std::size_t kShoutBranchPlants = 10;  // of the plants a shout sways, the branches of this many part
+		constexpr float       kShoutSpeed = 1800.0f;    // how fast a shout's push travels (units a second)
+
+		// a shout's push through a plant's branches: a wide body of air on the near side of the plant, across the shout,
+		// pushing every branch away from the one shouting and letting go
+		void ShoutThrough(const Candidate& a_c, RE::NiPoint2 a_dir, float a_power, float a_edge)
+		{
+			auto* const b = BentFor(a_c);
+			if (!b || a_c.kind == Settings::kHanging) {
+				return;
+			}
+			const float r = std::clamp(a_c.fullRadius * 0.5f, 40.0f, 140.0f);
+			Bent::Wake  w;
+			w.delay = a_edge / kShoutSpeed;
+			w.hold = 0.25f;
+			w.strength = std::clamp(a_power * 0.8f * tuning.gustStrength * 0.5f, 0.0f, 1.0f);
+			auto& k = w.contact;
+			k.feet = { a_c.center.x - a_dir.x * (a_c.fullRadius + r * 0.6f), a_c.center.y - a_dir.y * (a_c.fullRadius + r * 0.6f), a_c.center.z - 20.0f };
+			k.radius = r;
+			k.height = a_c.height + 40.0f;
+			k.axis = { -a_dir.y, a_dir.x };
+			k.half = a_c.fullRadius;
+			k.drag = a_dir * 0.9f;
+			k.vel = a_dir * (250.0f * a_power);
+			AddWake(*b, w);
 		}
 
 		void Blow(RE::Actor* a_actor, bool a_shout)
@@ -1943,6 +2152,9 @@ namespace Flora
 			const auto withBits = a_shout ? kShoutBitPlants : kSwingBitPlants;
 			for (std::size_t i = 0; i < hits; ++i) {
 				Hit(reached[i].c, reached[i].dir, reached[i].power, a_shout, height, i < withBits);
+				if (a_shout && i < kShoutBranchPlants && tuning.parting > 0.0f && tuning.gustStrength > 0.0f) {
+					ShoutThrough(reached[i].c, reached[i].dir, reached[i].power, reached[i].edge);
+				}
 			}
 			if (hits > 0 && gustsLogged < 30) {
 				++gustsLogged;
@@ -1976,6 +2188,505 @@ namespace Flora
 			if (lastGust.size() > 256) {
 				std::erase_if(lastGust, [](const auto& a_e) { return gameClock - a_e.second > 5.0f; });
 			}
+		}
+
+		// ---- magic: spells flying past plants or bursting in them
+
+		constexpr float kMagicRange = 3000.0f;      // spells this close to you move plants
+		constexpr float kMagicScanRange = 3400.0f;  // plants looked for this far from you ...
+		constexpr float kMagicScanEvery = 0.5f;     // ... this often while spells fly
+		constexpr float kMagicLookAhead = 0.3f;     // seconds ahead a spell's path is checked (the branch copies get ready)
+		constexpr float kWakeIn = 0.06f;            // seconds the branches take to give way to a passing spell
+		constexpr float kWakeOut = 0.55f;           // and to come back (they swing a little past rest on the way)
+		constexpr float kWakeOutDamping = 0.65f;
+		constexpr float kStreamPulse = 0.45f;       // seconds between sways of a plant flames pour through
+
+		struct Flying
+		{
+			std::uint32_t                  id{ 0 };
+			RE::NiPoint3                   pos;
+			RE::NiPoint3                   dir{ 0.0f, 1.0f, 0.0f };
+			float                          speed{ 0.0f };
+			float                          radius{ 45.0f };  // the air it pushes aside
+			float                          blast{ 0.0f };    // radius of its explosion (0: none)
+			float                          moved{ 0.0f };    // distance it flew
+			float                          range{ 0.0f };    // and how far it can fly
+			bool                           flame{ false };   // a stream of flames or frost: no burst where it ends
+			bool                           beam{ false };    // lightning: only where it strikes
+			bool                           hit{ false };     // its impact was seen
+			bool                           seen{ false };
+			int                            rustles{ 0 };
+			std::unordered_set<RE::FormID> reached;  // plants it already went past
+		};
+		std::vector<Flying>               flyingSpells;
+		std::vector<Candidate>            magicPlants;
+		std::vector<RE::ProjectileHandle> handlesNow;
+		float                             sinceMagicScan{ kMagicScanEvery };
+		RE::NiPoint3                      magicScanPos;
+		int                               magicLogged{ 0 };
+
+		// a spell's projectile (not an arrow, not a shout): the air it pushes, its explosion, how far it flies
+		bool ReadSpell(RE::Projectile* a_p, Flying& a_f)
+		{
+			auto* const base = a_p->GetProjectileBase();
+			if (!base || base->IsArrow() || base->IsCone() || base->IsBarrier()) {
+				return false;
+			}
+			auto&       rt = a_p->GetProjectileRuntimeData();
+			auto* const item = rt.spell;
+			if (!item) {
+				return false;  // arrows, bolts, thrown things
+			}
+			if (const auto* spell = item->As<RE::SpellItem>(); spell && spell->GetSpellType() == RE::MagicSystem::SpellType::kVoicePower) {
+				return false;  // shouts sway plants already
+			}
+			a_f.flame = base->IsFlamethrower();
+			a_f.beam = base->IsBeam();
+			a_f.radius = std::clamp(35.0f + base->data.collisionRadius * 1.5f, 30.0f, 90.0f) * (a_f.flame ? 0.8f : 1.0f);
+			auto* const explosion = rt.explosion ? rt.explosion : base->data.explosionType;
+			a_f.blast = explosion ? std::clamp(explosion->data.radius, 60.0f, 600.0f) : 0.0f;
+			a_f.moved = rt.distanceMoved;
+			a_f.range = rt.range > 0.0f ? rt.range : base->data.range;
+			return true;
+		}
+
+		std::uint32_t magicRevision{ 0 };
+
+		// plants around you that spells can reach: the regular scan's when it reaches far enough (NPCs and creatures
+		// on, by default), else a search of their own every half a second while spells fly
+		void ScanMagicPlants(float a_dt)
+		{
+			if (scannedRadius >= 2400.0f) {
+				if (magicRevision != scanRevision) {
+					magicPlants = scannedPlants;
+					magicRevision = scanRevision;
+				}
+				return;
+			}
+			auto* const player = RE::PlayerCharacter::GetSingleton();
+			auto* const tes = RE::TES::GetSingleton();
+			sinceMagicScan += a_dt;
+			const auto here = player->GetPosition();
+			if (!tes || (sinceMagicScan < kMagicScanEvery && here.GetSquaredDistance(magicScanPos) < 400.0f * 400.0f)) {
+				return;
+			}
+			sinceMagicScan = 0.0f;
+			magicScanPos = here;
+			magicPlants.clear();
+			tes->ForEachReferenceInRange(player, kMagicScanRange, [&](RE::TESObjectREFR* a_ref) {
+				Candidate        c;
+				std::string_view why;
+				if (a_ref && MakeCandidate(a_ref, c, why)) {
+					magicPlants.push_back(c);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		}
+
+		void AddWake(Bent& a_b, const Bent::Wake& a_wake)
+		{
+			if (a_b.wakes.size() < kMaxWakes) {
+				a_b.wakes.push_back(a_wake);
+				return;
+			}
+			// full (a stream of flames): the oldest takes the new spell's place, from where its branches are now
+			auto&       old = *std::ranges::max_element(a_b.wakes, {}, &Bent::Wake::age);
+			const float amount = old.contact.amount;
+			const float vel = old.vel;
+			old = a_wake;
+			old.contact.amount = amount;
+			old.vel = vel;
+		}
+
+		float lastMagicRustle{ -1.0f };
+
+		void Rustle(const RE::NiPoint3& a_at, float a_volume, bool a_snap)
+		{
+			// a stream of spells (flames, a volley) rustles now and then, not with every one
+			if (!tuning.sounds || (gameClock - lastMagicRustle < 0.3f && gameClock >= lastMagicRustle)) {
+				return;
+			}
+			lastMagicRustle = gameClock;
+			if (tuning.leafSounds > 0.0f) {
+				Sounds::Play(Sounds::Sound::kLeaves, a_at, tuning.leafSounds * a_volume * Random(0.75f, 1.0f));
+			}
+			if (a_snap && tuning.branchSounds > 0.0f) {
+				Sounds::Play(Sounds::Sound::kBranch, a_at, tuning.branchSounds * a_volume * Random(0.75f, 1.0f));
+			}
+		}
+
+		// the spell goes past or through plants on its way: each gets a body of air along the spell's path for a moment
+		void FlyPast(Flying& a_f, const RE::NiPoint3& a_from)
+		{
+			const RE::NiPoint2 dir2{ a_f.dir.x, a_f.dir.y };
+			const float        flat = std::sqrt(dir2.x * dir2.x + dir2.y * dir2.y);
+			const RE::NiPoint2 along = flat > 0.2f ? dir2 / flat : RE::NiPoint2{};
+			const float        back = std::max((a_f.pos - a_from).Length(), 1.0f);  // this frame's flight
+			const float        ahead = std::max(a_f.speed * kMagicLookAhead, 60.0f);
+			const float        strength = tuning.spellStrength;
+			for (const auto& c : magicPlants) {
+				if (a_f.reached.contains(c.id) || c.kind == Settings::kHanging) {
+					continue;
+				}
+				// where the path comes closest to the plant's middle, from where the spell is now
+				const RE::NiPoint3 mid{ c.center.x, c.center.y, c.center.z + c.height * 0.5f };
+				const float        s = (mid - a_f.pos).Dot(a_f.dir);
+				if (s < -back - c.fullRadius || s > ahead + c.fullRadius) {
+					continue;
+				}
+				const auto  q = a_f.pos + a_f.dir * s;
+				const float dx = q.x - c.center.x;
+				const float dy = q.y - c.center.y;
+				const float side = std::sqrt(dx * dx + dy * dy);
+				const float reach = c.fullRadius + a_f.radius;
+				if (side > reach || q.z < c.center.z - a_f.radius || q.z > c.center.z + c.height + a_f.radius * 0.5f) {
+					continue;
+				}
+				auto* const b = BentFor(c);
+				if (!b) {
+					continue;
+				}
+				a_f.reached.insert(c.id);
+				const float close = 1.0f - 0.55f * side / reach;
+				Bent::Wake  w;
+				w.delay = std::max(s, 0.0f) / std::max(a_f.speed, 100.0f);
+				w.hold = 0.1f;
+				w.strength = std::clamp(0.6f * close * strength, 0.0f, 1.0f);
+				auto& k = w.contact;
+				k.feet = { q.x, q.y, q.z - a_f.radius };
+				k.radius = a_f.radius;
+				k.height = a_f.radius * 2.0f;
+				k.axis = flat > 0.2f ? along : RE::NiPoint2{ 0.0f, 1.0f };
+				k.half = flat > 0.2f ? std::min(reach, 160.0f) : 0.0f;
+				k.drag = along * 0.8f;
+				k.vel = along * std::min(a_f.speed, 700.0f);
+				if (tuning.particles > 0.0f && !c.grass) {
+					k.burst = close * Random(0.4f, 1.1f) * std::min(strength, 1.5f);
+				}
+				// and the whole plant sways away from the path a little
+				RE::NiPoint2 away{ -dx, -dy };
+				if (const float len = std::sqrt(away.x * away.x + away.y * away.y); len > 1.0f) {
+					away = away / len;
+				} else {
+					away = flat > 0.2f ? along : RE::NiPoint2{ 1.0f, 0.0f };
+				}
+				w.swayDir = away;
+				w.sway = c.kind == Settings::kIvy ? 0.0f : 0.3f * close * strength * (c.kind == Settings::kTrees ? 0.6f : 1.0f);
+				w.swayHeight = std::max(q.z - c.center.z + a_f.radius, 60.0f) / 1.5f;
+				AddWake(*b, w);
+				if (a_f.rustles < 2 && close > 0.6f && !c.grass) {
+					++a_f.rustles;
+					Rustle(q, 0.75f * close, false);
+				}
+			}
+		}
+
+		// where a projectile points (flames come out of the hand and may hardly move)
+		RE::NiPoint3 Forward(const RE::Projectile* a_p)
+		{
+			const float ax = a_p->GetAngleX();
+			const float az = a_p->GetAngleZ();
+			return { std::sin(az) * std::cos(ax), std::cos(az) * std::cos(ax), -std::sin(ax) };
+		}
+
+		// flames or frost pouring out: every plant in the stream (a cone from where it is to where it reaches) is held
+		// pushed aside, swaying, and sheds a leaf now and then, for as long as the stream is on it
+		void Stream(Flying& a_f, const RE::NiPoint3& a_aim, float a_dt)
+		{
+			const RE::NiPoint2 dir2{ a_aim.x, a_aim.y };
+			const float        flat = std::sqrt(dir2.x * dir2.x + dir2.y * dir2.y);
+			const RE::NiPoint2 along = flat > 0.2f ? dir2 / flat : RE::NiPoint2{};
+			const float        length = std::clamp(a_f.range - a_f.moved, 120.0f, 1500.0f);
+			const float        strength = tuning.spellStrength;
+			for (const auto& c : magicPlants) {
+				if (c.kind == Settings::kHanging) {
+					continue;
+				}
+				const RE::NiPoint3 mid{ c.center.x, c.center.y, c.center.z + c.height * 0.5f };
+				const float        s = std::clamp((mid - a_f.pos).Dot(a_aim), 0.0f, length);
+				const auto         q = a_f.pos + a_aim * s;
+				const float        r = std::clamp(a_f.radius + 0.2f * s, 30.0f, 110.0f);  // the stream widens
+				const float        dx = q.x - c.center.x;
+				const float        dy = q.y - c.center.y;
+				const float        side = std::sqrt(dx * dx + dy * dy);
+				const float        reach = c.fullRadius + r;
+				if (side > reach || q.z < c.center.z - r || q.z > c.center.z + c.height + r * 0.5f) {
+					continue;
+				}
+				auto* const b = BentFor(c);
+				if (!b) {
+					continue;
+				}
+				const float  close = (1.0f - 0.55f * side / reach) * (1.0f - 0.4f * s / length);
+				RE::NiPoint2 away{ -dx, -dy };
+				if (const float len = std::sqrt(away.x * away.x + away.y * away.y); len > 1.0f) {
+					away = away / len;
+				} else {
+					away = flat > 0.2f ? along : RE::NiPoint2{ 1.0f, 0.0f };
+				}
+				Bent::Wake w;
+				w.stream = true;
+				w.hold = 0.2f;
+				w.strength = std::clamp(0.45f * close * strength, 0.0f, 0.8f);
+				auto& k = w.contact;
+				k.feet = { q.x, q.y, q.z - r };
+				k.radius = r;
+				k.height = r * 2.0f;
+				k.axis = flat > 0.2f ? along : RE::NiPoint2{ 0.0f, 1.0f };
+				k.half = flat > 0.2f ? std::min(reach, 160.0f) : 0.0f;
+				k.drag = along * 0.6f;
+				k.vel = along * 300.0f;
+				w.swayDir = away;
+				w.sway = c.kind == Settings::kIvy ? 0.0f : 0.2f * close * strength * (c.kind == Settings::kTrees ? 0.6f : 1.0f);
+				w.swayHeight = std::max(q.z - c.center.z + r, 60.0f) / 1.5f;
+				const float bits = tuning.particles > 0.0f && !c.grass ? a_dt * 1.2f * close * std::min(strength, 1.5f) : 0.0f;
+				// already in the stream: it stays held where the stream is now
+				const auto it = std::ranges::find_if(b->wakes, [](const Bent::Wake& a_w) { return a_w.stream; });
+				if (it != b->wakes.end()) {
+					auto& old = *it;
+					const float burst = old.contact.burst;
+					const float amount = old.contact.amount;
+					old.contact = k;
+					old.contact.amount = amount;
+					old.contact.burst = burst + bits;
+					old.strength = std::max(old.strength * 0.9f, w.strength);
+					old.swayDir = away;
+					old.hold = std::max(old.hold, old.age - old.delay + 0.2f);
+					if (old.started && w.sway > 0.0f && old.age - old.pulseAt > kStreamPulse) {
+						old.pulseAt = old.age;
+						HitBent(*b, away, std::min(w.sway, 1.0f), false, w.swayHeight, false, 2.0f);
+					}
+					continue;
+				}
+				k.burst = bits;
+				AddWake(*b, w);
+				if (close > 0.5f && !c.grass) {
+					Rustle(q, 0.6f * close, false);
+				}
+			}
+		}
+
+		// the spell bursts or hits something: plants around it are blown away from where it hit, branches and bits fly
+		void Burst(const Flying& a_f, const RE::NiPoint3& a_at)
+		{
+			const bool  explodes = a_f.blast > 0.0f;
+			const float radius = explodes ? a_f.blast : std::max(a_f.radius * 1.6f, 70.0f);
+			const float strength = tuning.spellStrength;
+			struct Reached
+			{
+				const Candidate* c;
+				float            edge;
+				RE::NiPoint2     dir;
+			};
+			std::vector<Reached> reached;
+			for (const auto& c : magicPlants) {
+				if (a_at.z < c.center.z - radius * 0.5f || a_at.z > c.center.z + c.height + radius * 0.5f) {
+					continue;
+				}
+				RE::NiPoint2 from{ c.center.x - a_at.x, c.center.y - a_at.y };
+				const float  dist = std::sqrt(from.x * from.x + from.y * from.y);
+				const float  edge = std::max(dist - c.fullRadius, 0.0f);
+				if (edge > radius) {
+					continue;
+				}
+				reached.push_back({ &c, edge, dist > 1.0f ? from / dist : RE::NiPoint2{ 1.0f, 0.0f } });
+			}
+			std::ranges::sort(reached, {}, &Reached::edge);
+			const auto  count = std::min<std::size_t>(reached.size(), kMaxGustPlants);
+			auto* const tes = RE::TES::GetSingleton();
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& r = reached[i];
+				const auto& c = *r.c;
+				auto* const b = BentFor(c);
+				if (!b) {
+					continue;
+				}
+				const float power = std::pow(1.0f - r.edge / radius, 0.8f);
+				Bent::Wake  w;
+				w.blast = true;
+				w.hold = explodes ? 0.14f : 0.1f;
+				w.strength = std::clamp(power * strength * (explodes ? 0.85f : 0.6f), 0.0f, 1.1f);
+				auto&       k = w.contact;
+				const float body = std::clamp(radius * 0.35f, 30.0f, 90.0f);
+				k.feet = { a_at.x, a_at.y, a_at.z - radius * 0.6f };
+				k.radius = body;
+				k.height = radius * 1.2f;
+				k.vel = r.dir * ((explodes ? 250.0f : 120.0f) * power);
+				if (tuning.particles > 0.0f && !c.grass && i < (explodes ? 6u : 2u)) {
+					k.burst = power * (explodes ? Random(1.8f, 3.2f) : Random(0.7f, 1.4f)) * std::min(strength, 1.5f);
+				}
+				w.swayDir = r.dir;
+				w.sway = c.kind == Settings::kIvy ? 0.0f : (explodes ? 0.7f : 0.35f) * power * strength * (c.kind == Settings::kTrees ? 0.6f : 1.0f);
+				w.swayHeight = explodes ? 1e5f : std::max(a_at.z - c.center.z + radius, 60.0f) / 1.5f;
+				AddWake(*b, w);
+				if (i < 2 && !c.grass) {
+					const float        in = std::min(c.fullRadius, r.edge + c.fullRadius) * 0.5f;
+					const RE::NiPoint3 at{ c.center.x - r.dir.x * in, c.center.y - r.dir.y * in, std::clamp(a_at.z, c.center.z + 10.0f, c.center.z + std::max(c.height, 10.0f)) };
+					const bool         woody = c.kind == Settings::kBushes || c.kind == Settings::kTrees || c.kind == Settings::kOther;
+					Rustle(at, std::clamp(0.6f + 0.5f * power, 0.6f, 1.0f), woody && explodes && i == 0);
+				}
+				// snow on the branches comes down
+				if (c.snowy && tuning.snow > 0.0f && tes && power > 0.3f) {
+					const int flakes = static_cast<int>(std::round((explodes ? 10.0f : 4.0f) * power * tuning.snow));
+					for (int f = 0; f < flakes; ++f) {
+						const float        angle = Random(0.0f, 6.2832f);
+						const float        out = c.fullRadius * Random(0.2f, 0.9f);
+						const RE::NiPoint3 p{ c.center.x + std::cos(angle) * out, c.center.y + std::sin(angle) * out,
+							c.center.z + std::max(c.height, 40.0f) * Random(0.4f, 0.9f) };
+						const RE::NiPoint3 v{ r.dir.x * Random(40.0f, 120.0f) * power + Gauss(15.0f), r.dir.y * Random(40.0f, 120.0f) * power + Gauss(15.0f),
+							Random(-20.0f, 40.0f) };
+						Snow::Spawn(p, v, c.center.z);
+					}
+				}
+			}
+			if (count > 0 && magicLogged < 30) {
+				++magicLogged;
+				logs::debug("magic {}: {} plant{} blown (radius {:.0f})", explodes ? "explosion" : "impact", count, count == 1 ? "" : "s", radius);
+			}
+		}
+
+		void UpdateMagic(float a_dt)
+		{
+			if (!tuning.spells || tuning.spellStrength <= 0.0f) {
+				flyingSpells.clear();
+				magicPlants.clear();
+				return;
+			}
+			auto* const manager = RE::Projectile::Manager::GetSingleton();
+			auto* const player = RE::PlayerCharacter::GetSingleton();
+			if (!manager) {
+				return;
+			}
+			handlesNow.clear();
+			{
+				RE::BSSpinLockGuard guard(manager->projectileLock);
+				handlesNow.insert(handlesNow.end(), manager->unlimited.begin(), manager->unlimited.end());
+				handlesNow.insert(handlesNow.end(), manager->limited.begin(), manager->limited.end());
+			}
+			if (handlesNow.empty() && flyingSpells.empty()) {
+				return;
+			}
+			const auto here = player->GetPosition();
+			for (auto& f : flyingSpells) {
+				f.seen = false;
+			}
+			bool plantsRead = false;
+			for (const auto& handle : handlesNow) {
+				const auto  ptr = handle.get();
+				auto* const p = ptr.get();
+				if (!p || p->IsDisabled() || !p->GetParentCell()) {
+					continue;
+				}
+				const auto pos = p->GetPosition();
+				if (pos.GetSquaredDistance(here) > kMagicRange * kMagicRange) {
+					continue;
+				}
+				Flying read;
+				if (!ReadSpell(p, read)) {
+					continue;
+				}
+				if (!plantsRead) {
+					ScanMagicPlants(a_dt);
+					plantsRead = true;
+				}
+				const auto id = handle.native_handle();
+				auto       it = std::ranges::find(flyingSpells, id, &Flying::id);
+				const bool fresh = it == flyingSpells.end();
+				auto&      rt = p->GetProjectileRuntimeData();
+				if (fresh) {
+					read.id = id;
+					read.pos = pos;
+					flyingSpells.push_back(std::move(read));
+					it = std::prev(flyingSpells.end());
+					if (magicLogged < 30) {
+						++magicLogged;
+						auto* const base = p->GetProjectileBase();
+						logs::debug("magic: '{}' flying ({}, path radius {:.0f}, explosion {:.0f})", rt.spell->GetName(), base ? base->GetFormEditorID() : "",
+							it->radius, it->blast);
+					}
+				}
+				auto&      f = *it;
+				const auto from = f.pos;
+				f.seen = true;
+				f.moved = read.moved;
+				f.range = read.range;
+				f.pos = pos;
+				auto vel = rt.linearVelocity;
+				if (vel.SqrLength() < 1.0f && a_dt > 1e-4f) {
+					vel = (pos - from) / a_dt;
+				}
+				if (const float speed = vel.Length(); speed > 1.0f && std::isfinite(speed)) {
+					f.speed = speed;
+					f.dir = vel / speed;
+				}
+				if (f.hit) {
+					continue;
+				}
+				if (f.flame) {
+					Stream(f, f.speed > 200.0f ? f.dir : Forward(p), a_dt);
+				} else if (!f.beam) {
+					FlyPast(f, from);
+				}
+				const bool impacts = !rt.impacts.empty() || rt.flags.any(RE::Projectile::Flags::kProcessedImpacts);
+				if (impacts && (!fresh || f.beam) && !f.flame) {
+					// where it hit (a beam's own position is where it was cast from)
+					const float  limit = f.beam ? 8000.0f : 1500.0f;
+					const auto*  impact = rt.impacts.empty() ? nullptr : rt.impacts.front();
+					const bool   known = impact && std::isfinite(impact->desiredTargetLoc.x) && impact->desiredTargetLoc.GetSquaredDistance(pos) < limit * limit;
+					if (known || !f.beam) {
+						f.hit = true;
+						Burst(f, known ? impact->desiredTargetLoc : pos);
+					}
+				}
+			}
+			// gone: a missile that vanished before the end of its flight hit something on the way
+			for (const auto& f : flyingSpells) {
+				if (!f.seen && !f.hit && !f.flame && !f.beam && f.range > 0.0f && f.moved + f.speed * 0.1f < f.range) {
+					Burst(f, f.pos);
+				}
+			}
+			std::erase_if(flyingSpells, [](const Flying& a_f) { return !a_f.seen; });
+		}
+
+		// the air of passing spells: pushed in quickly, held, let go
+		bool SpringWakes(Bent& a_b, float a_dt)
+		{
+			if (a_b.wakes.empty()) {
+				return false;
+			}
+			const int   steps = std::clamp(static_cast<int>(std::ceil(a_dt / kSubstep)), 1, 12);
+			const float h = a_dt / static_cast<float>(steps);
+			for (auto& w : a_b.wakes) {
+				w.age += a_dt;
+				if (!w.started && w.age >= w.delay) {
+					w.started = true;
+					w.pulseAt = w.age;
+					if (w.sway > 0.0f) {
+						HitBent(a_b, w.swayDir, std::min(w.sway, 1.0f), w.blast && w.sway > 0.6f, w.swayHeight, false, 2.0f);
+					}
+				}
+				if (!w.started) {
+					continue;
+				}
+				const bool  holding = w.age < w.delay + w.hold;
+				const float omega = 4.0f / (holding ? kWakeIn : kWakeOut);
+				const float zeta = holding ? 1.0f : kWakeOutDamping;
+				const float target = holding ? w.strength : 0.0f;
+				for (int i = 0; i < steps; ++i) {
+					w.vel += (omega * omega * (target - w.contact.amount) - 2.0f * zeta * omega * w.vel) * h;
+					w.contact.amount += w.vel * h;
+				}
+				if (w.age > w.delay + 0.4f) {
+					w.contact.burst = 0.0f;  // no copy came in time to knock bits off
+				}
+			}
+			std::erase_if(a_b.wakes, [](const Bent::Wake& a_w) {
+				return a_w.started && a_w.age >= a_w.delay + a_w.hold && std::abs(a_w.contact.amount) < 1e-3f && std::abs(a_w.vel) < 1e-2f &&
+				       a_w.contact.burst <= 0.0f;
+			});
+			// a spell that never came (it hit something first): its wake goes after a while
+			std::erase_if(a_b.wakes, [](const Bent::Wake& a_w) { return !a_w.started && a_w.age > 1.0f; });
+			return !a_b.wakes.empty();
 		}
 
 		// the gust's own spring: pushed by the hit, sways back and forth around 0 and calms down
@@ -2048,6 +2759,10 @@ namespace Flora
 	void Clear()
 	{
 		UnwatchAll();
+		flyingSpells.clear();
+		magicPlants.clear();
+		scannedPlants.clear();
+		scannedRadius = 0.0f;
 		lastGust.clear();
 		scripted.clear();  // another save: its references may differ
 		RestoreAll();
@@ -2098,7 +2813,12 @@ namespace Flora
 			statusMovers = static_cast<int>(movers.size());
 		}
 		MoveMovers(dt);
+		CheckThicket(dt);
 		HandleSignals();
+		{
+			Perf::Timer timer(Perf::kScan);
+			UpdateMagic(dt);
+		}
 		attachBudget = 2;
 		if (nearList.empty() && bent.empty()) {
 			return;  // nothing to touch, nothing springing back
@@ -2163,8 +2883,9 @@ namespace Flora
 			SpringGust(b, dt);
 			Spring(b, dt);
 			const bool  bodies = SpringSlots(b, dt);
-			// branch copies: for bodies, and for a gust only while it has leaves to shake loose
-			const bool  slotsInUse = bodies || (GustActive(b) && b.gust.burst > 0.0f);
+			const bool  wakes = SpringWakes(b, dt);
+			// branch copies: for bodies and passing spells, and for a gust only while it has leaves to shake loose
+			const bool  slotsInUse = bodies || wakes || (GustActive(b) && b.gust.burst > 0.0f);
 			const float lean2 = b.lean.x * b.lean.x + b.lean.y * b.lean.y;
 			const float vel2 = b.vel.x * b.vel.x + b.vel.y * b.vel.y;
 			const bool  bitsFlying = b.branches && Branches::Busy(*b.branches);

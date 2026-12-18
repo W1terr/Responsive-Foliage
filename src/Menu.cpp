@@ -418,13 +418,32 @@ namespace Menu
 				}
 			}
 
-			if (Section("Swings and shouts")) {
+			if (Section("Walking through")) {
+				if (BeginGrid("through")) {
+					Box("Arms part the leaves", &s.pushAnimation,
+						"Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches the arm on their side shields your face, through bushes your hands push them aside (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.");
+					float slowdown = s.slowdown * 100.0f;
+					Slider("Slowdown", &slowdown, 0.0f, 30.0f, "%.0f%%", "How much slower you walk through tall bushes and low branches. 0: not at all.");
+					s.slowdown = slowdown / 100.0f;
+					float combat = s.combatSlowdown * 100.0f;
+					Slider("Slowdown in a fight", &combat, 0.0f, 30.0f, "%.0f%%", "The same with your weapon or a spell out, or in combat.");
+					s.combatSlowdown = combat / 100.0f;
+					EndTable();
+				}
+			}
+
+			if (Section("Swings, shouts and spells")) {
 				if (BeginGrid("gusts")) {
 					Box("Weapon swings", &s.swings,
 						"Swinging a weapon (or a fist) next to plants makes them sway a little away from the swing and shakes a few leaves off. Yours and the nearest NPCs' and creatures'.");
 					Box("Shouts", &s.shouts, "A shout makes the plants in front of the one shouting sway, farther than a swing. Yours, NPCs' and dragons'.");
 					BeginDisabled(!s.swings && !s.shouts);
 					Slider("Gust strength", &s.gustStrength, 0.0f, 3.0f, "%.2fx", "How far plants sway from a swing or a shout.");
+					EndDisabled();
+					Box("Spells", &s.spells,
+						"A spell flying past or through plants pushes their branches aside for a moment, they whip back and a few leaves fly. Where it bursts or hits, plants around are blown away from it. Anyone's spells.");
+					BeginDisabled(!s.spells);
+					Slider("Spell strength", &s.spellStrength, 0.0f, 2.0f, "%.2fx", "How strongly spells move plants and branches.");
 					EndDisabled();
 					EndTable();
 				}
