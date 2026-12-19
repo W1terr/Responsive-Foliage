@@ -59,6 +59,8 @@ namespace Settings
 		float gustStrength{ 2.0f };  // how much swings and shouts move the branches
 		bool  spells{ true };         // spells flying past plants or bursting near them move the branches, bits fly
 		float spellStrength{ 1.0f };  // how much
+		bool  arrows{ true };         // arrows and bolts flying through plants or landing in them, the same, lighter
+		bool  dragons{ true };        // dragons' wing beats, landings, breath and shouts
 
 		// walking through tall bushes and branches (the body in them above the hips): you slow down a little, and with
 		// your weapon sheathed you hunch and part them: an arm shields your face under branches, the hands push bushes

@@ -1,6 +1,7 @@
 #include "Branches.h"
 
 #include <DirectXPackedVector.h>
+#include <bit>
 #include <d3d11.h>
 #include <deque>
 #include <functional>
@@ -35,6 +36,11 @@ namespace Branches
 		constexpr float         kRigidSize = 40.0f;  // pieces up to this radius (model units) move as one
 		constexpr float         kMaxBend = 1.13f;    // ~65 degrees: the most a stem bends over
 		constexpr float         kHubShare = 0.1f;    // big pieces: the part this close to their root (share of length) stays
+		constexpr std::size_t   kMassVerts = 300;     // a tree's crown in one piece: at least this many vertices,
+		constexpr float         kMassTall = 250.0f;   // this tall (and half the mesh's height),
+		constexpr float         kMassSpread = 80.0f;  // reaching this far out from its middle
+		constexpr int           kMassSectors = 8;     // cut into this many sectors around the trunk
+		constexpr float         kMassBand = 90.0f;    // and height bands at least this tall
 		constexpr float         kTrunkTall = 250.0f;   // bark this tall and upright is a piece of the trunk (big trees cut it in two or more)
 		constexpr float         kTrunkUpright = 2.5f;  // ...upright: this many times taller than wide
 		constexpr float         kStiffLength = 250.0f;  // bark this long and this thick where it grows out (radius) is a bough no body bends
@@ -104,6 +110,7 @@ namespace Branches
 				float                      radius{ 0.0f };
 				bool                       fixed{ false };  // a trunk standing on the ground: never moves
 				bool                       big{ false };    // made of limbs (below), else turns as one
+				bool                       mass{ false };   // a tree's crown in one piece, cut into limbs by place: hangs on nothing
 				std::vector<std::uint32_t> verts;
 			};
 			std::vector<Piece>         pieces;
@@ -259,7 +266,6 @@ namespace Branches
 		std::atomic<int>                                    attached{ 0 };
 		std::atomic<bool>                                   cpuMissing{ false };
 		int                                                 failures{ 0 };
-		bool                                                writableOk{ true };  // rewritable (dynamic) vertex buffers work
 		std::uint64_t                                       frame{ 0 };
 		std::minstd_rand                                    rng{ 0x5EED };
 		int                                                 spawned{ 0 };
@@ -788,6 +794,63 @@ namespace Branches
 			std::vector<float> reach(n, 0.0f);  // distance from the piece's root
 			std::vector<char>  hub(n, 0);
 			bool               anyBig = false;
+			// A tree's crown built as one piece wrapped around the trunk (Skyrim Flora Overhaul's small pines: every needle
+			// card of the tree joined in one piece from near the ground to the top): its one arm was the whole crown,
+			// bending from its foot, and the whole tree turned when its branches were pushed. It is cut by place instead,
+			// height bands times sectors around its middle, each bending out from the trunk at its height; the needles
+			// close around the trunk stay.
+			auto sliceMass = [&](std::size_t a_j) {
+				auto& piece = a_data.pieces[a_j];
+				const float tall = piece.top.z - lowZ[a_j];
+				if (!a_data.groundKnown || piece.verts.size() < kMassVerts || tall < kMassTall * u || tall < 0.5f * a_data.span) {
+					return false;
+				}
+				float cx = 0.0f, cy = 0.0f;
+				for (const auto v : piece.verts) {
+					cx += pos[v].x;
+					cy += pos[v].y;
+				}
+				cx /= static_cast<float>(piece.verts.size());
+				cy /= static_cast<float>(piece.verts.size());
+				const auto away = [&](std::uint32_t a_v) { return std::hypot(pos[a_v].x - cx, pos[a_v].y - cy); };
+				float      spread = 0.0f;
+				for (const auto v : piece.verts) {
+					spread = std::max(spread, away(v));
+				}
+				if (spread < kMassSpread * u) {
+					return false;
+				}
+				const float core = std::max(10.0f * u, spread * 0.12f);
+				const auto  sector = [&](std::uint32_t a_v) {
+					const float a = std::atan2(pos[a_v].y - cy, pos[a_v].x - cx) + std::numbers::pi_v<float>;
+					return std::min(static_cast<int>(a / (2.0f * std::numbers::pi_v<float>) * kMassSectors), kMassSectors - 1);
+				};
+				// wrapped around the trunk: out on (nearly) every side of it
+				std::uint32_t sides = 0;
+				for (const auto v : piece.verts) {
+					if (away(v) > core) {
+						sides |= 1u << sector(v);
+					}
+				}
+				if (std::popcount(sides) < kMassSectors - 2) {
+					return false;
+				}
+				const float band = std::max(kMassBand * u, tall / 8.0f);
+				std::map<int, std::vector<std::uint32_t>> cells;
+				for (const auto v : piece.verts) {
+					hub[v] = 1;  // never an arm
+					if (away(v) > core) {
+						const int level = static_cast<int>((pos[v].z - lowZ[a_j]) / band);
+						cells[level * kMassSectors + sector(v)].push_back(v);
+					}
+				}
+				for (auto& [key, verts] : cells) {
+					const auto inner = *std::ranges::min_element(verts, {}, away);
+					addLimb(std::move(verts), RE::NiPoint3{ cx, cy, pos[inner].z }, false);
+				}
+				piece.mass = true;
+				return true;
+			};
 			for (std::size_t j = 0; j < a_data.pieces.size(); ++j) {
 				auto& piece = a_data.pieces[j];
 				if (piece.radius <= kRigidSize * u) {
@@ -795,6 +858,9 @@ namespace Branches
 				}
 				piece.big = true;
 				anyBig = true;
+				if (sliceMass(j)) {
+					continue;
+				}
 				if (lowZ[j] > airborne) {
 					crown.push_back(static_cast<std::uint32_t>(j));
 				}
@@ -932,10 +998,11 @@ namespace Branches
 			++logged;
 			const auto big = std::ranges::count_if(a_data.pieces, [](const MeshData::Piece& a_p) { return a_p.big; });
 			const auto trunks = std::ranges::count_if(a_data.pieces, [](const MeshData::Piece& a_p) { return a_p.fixed; });
-			logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions{}, height {:.0f}..{:.0f} (ground {}); {} pieces ({} big, made of {} limbs), {} can fall off{}",
+			const auto masses = std::ranges::count_if(a_data.pieces, [](const MeshData::Piece& a_p) { return a_p.mass; });
+			logs::debug("branches: mesh '{}': {} vertices, stride {} with {} positions{}, height {:.0f}..{:.0f} (ground {}); {} pieces ({} big{}, made of {} limbs), {} can fall off{}",
 				a_name, a_data.count, a_data.stride, a_data.full ? "float" : "half float", a_data.turned ? " (stored lying down, turned upright)" : "", a_data.zmin,
-				a_data.zmin + a_data.span, a_data.groundKnown ? std::format("{:.0f}", a_data.ground) : "unknown", a_data.pieces.size(), big, a_data.limbs.size(),
-				a_data.chips.size(),
+				a_data.zmin + a_data.span, a_data.groundKnown ? std::format("{:.0f}", a_data.ground) : "unknown", a_data.pieces.size(), big,
+				masses > 0 ? std::format(", {} a whole crown cut around the trunk", masses) : "", a_data.limbs.size(), a_data.chips.size(),
 				a_data.woody ? std::format("; bark: {} trunk pieces stay ({} of them above the ground), {} branches bend", trunks, a_data.upperTrunks, a_data.limbs.size()) : "");
 		}
 
@@ -1268,76 +1335,12 @@ namespace Branches
 			return buffer;
 		}
 
-		ID3D11DeviceContext* Context()
-		{
-			static ID3D11DeviceContext* context = nullptr;
-			if (!context) {
-				if (auto* const device = Device()) {
-					device->GetImmediateContext(&context);
-					if (context) {
-						context->Release();  // the device keeps it
-					}
-				}
-			}
-			return context;
-		}
-
-		// a vertex buffer the CPU can rewrite: one per mesh for as long as it is bent, instead of a new one every frame
-		// (making a buffer is slow in the driver); a plain one if the driver won't make it
-		ID3D11Buffer* CreateWritable(const D3D11_BUFFER_DESC& a_desc, const void* a_data)
-		{
-			D3D11_BUFFER_DESC desc = a_desc;
-			desc.Usage = D3D11_USAGE_DYNAMIC;
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-			desc.MiscFlags = 0;
-			if (writableOk) {
-				auto* const device = Device();
-				D3D11_SUBRESOURCE_DATA init{};
-				init.pSysMem = a_data;
-				ID3D11Buffer* buffer = nullptr;
-				if (device && SUCCEEDED(device->CreateBuffer(&desc, &init, &buffer)) && buffer) {
-					return buffer;
-				}
-				writableOk = false;
-				logs::warn("branches: the driver won't make rewritable vertex buffers, new ones are made instead");
-			}
-			return Create(a_desc, a_data);
-		}
-
-		// a_bytes into a buffer we made rewritable (false: it isn't one, or the write failed)
-		bool Rewrite(ID3D11Buffer* a_buffer, const std::vector<std::uint8_t>& a_bytes)
-		{
-			if (!a_buffer || !writableOk) {
-				return false;
-			}
-			D3D11_BUFFER_DESC desc{};
-			a_buffer->GetDesc(&desc);
-			if (desc.Usage != D3D11_USAGE_DYNAMIC || desc.ByteWidth < a_bytes.size()) {
-				return false;
-			}
-			auto* const context = Context();
-			if (!context) {
-				return false;
-			}
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			if (FAILED(context->Map(a_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)) || !mapped.pData) {
-				if (failures++ < 5) {
-					logs::warn("branches: couldn't write a vertex buffer, a new one is made");
-				}
-				return false;
-			}
-			std::memcpy(mapped.pData, a_bytes.data(), a_bytes.size());
-			context->Unmap(a_buffer, 0);
-			return true;
-		}
-
-		// a_bytes into a_tri's vertex buffer: rewritten in place when it is ours, else a new one (the old one retires)
+		// a_bytes into a new vertex buffer for a_tri (the old one retires). Never written in place: that needs the
+		// device context, which the renderer (and ENB frame generation, upscalers) use from other threads, and a
+		// rewrite can make the driver wait for the GPU while it is busy with the previous frames -> freezes
 		bool UploadTo(TriShape* a_tri, const D3D11_BUFFER_DESC& a_desc, const std::vector<std::uint8_t>& a_bytes)
 		{
-			if (Rewrite(D3D(a_tri->vertexBuffer), a_bytes)) {
-				return true;
-			}
-			auto* const buffer = CreateWritable(a_desc, a_bytes.data());
+			auto* const buffer = Create(a_desc, a_bytes.data());
 			if (!buffer) {
 				return false;
 			}
@@ -1576,11 +1579,7 @@ namespace Branches
 		// the game-skinned copy shows our vertex buffer (all its partitions share it)
 		bool UploadParts(Mesh& a_mesh)
 		{
-			if (!a_mesh.parts.empty() && std::ranges::all_of(a_mesh.parts, [&](const TriShape* a_p) { return a_p->vertexBuffer == a_mesh.parts.front()->vertexBuffer; }) &&
-				Rewrite(D3D(a_mesh.parts.front()->vertexBuffer), a_mesh.bytes)) {
-				return true;
-			}
-			auto* const buffer = CreateWritable(a_mesh.desc, a_mesh.bytes.data());
+			auto* const buffer = Create(a_mesh.desc, a_mesh.bytes.data());
 			if (!buffer) {
 				return false;
 			}
@@ -2493,7 +2492,7 @@ namespace Branches
 							const auto own = static_cast<std::int32_t>(mesh.limbBase + data.limbOf[piece.verts.front()]);
 							mesh.follow[j] = parent[own] >= 0 ? rootOf(own) : -1;
 						}
-					} else {
+					} else if (!data.pieces[j].mass) {
 						mesh.follow[j] = rootOf(std::max(nearest(bark, mesh, data.pieces[j], keepAll), -1));
 					}
 				}
@@ -2510,7 +2509,7 @@ namespace Branches
 				if (!data.woody) {
 					for (std::uint32_t v = 0; v < data.count; ++v) {
 						const auto j = data.piece[v];
-						if (data.pieces[j].big && mesh.follow[j] < 0 && grounded(a_m, j)) {
+						if (data.pieces[j].big && mesh.follow[j] < 0 && (grounded(a_m, j) || data.pieces[j].mass)) {
 							ids[v] = data.limbOf[v] != kNone ? static_cast<std::int32_t>(mesh.limbBase + data.limbOf[v]) : kStays;
 						}
 					}
@@ -2523,7 +2522,7 @@ namespace Branches
 					continue;
 				}
 				for (std::size_t j = 0; j < mesh.data->pieces.size(); ++j) {
-					if (mesh.follow[j] < 0 && (!mesh.data->pieces[j].big || !grounded(m, j))) {
+					if (mesh.follow[j] < 0 && !mesh.data->pieces[j].mass && (!mesh.data->pieces[j].big || !grounded(m, j))) {
 						mesh.follow[j] = std::max(nearest(stems, mesh, mesh.data->pieces[j], keepAll), -1);
 					}
 				}
@@ -2544,7 +2543,7 @@ namespace Branches
 				}
 				for (std::size_t j = 0; j < data.pieces.size(); ++j) {
 					const auto& piece = data.pieces[j];
-					if (mesh.follow[j] >= 0 || piece.fixed || grounded(m, j)) {
+					if (mesh.follow[j] >= 0 || piece.fixed || piece.mass || grounded(m, j)) {
 						continue;
 					}
 					if (!farFilled) {

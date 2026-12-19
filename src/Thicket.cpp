@@ -224,7 +224,8 @@ namespace Thicket
 			return;
 		}
 		Clip::Apply(root, shown, leftArm, mix);
-		posed = true;	}
+		posed = true;
+	}
 
 	void Clear()
 	{

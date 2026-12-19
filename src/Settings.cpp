@@ -55,6 +55,8 @@ namespace Settings
 			a_fn("gustStrength", a_v.gustStrength);
 			a_fn("spells", a_v.spells);
 			a_fn("spellStrength", a_v.spellStrength);
+			a_fn("arrows", a_v.arrows);
+			a_fn("dragons", a_v.dragons);
 			a_fn("pushAnimation", a_v.pushAnimation);
 			a_fn("slowdown", a_v.slowdown);
 			a_fn("combatSlowdown", a_v.combatSlowdown);

@@ -432,7 +432,7 @@ namespace Menu
 				}
 			}
 
-			if (Section("Swings, shouts and spells")) {
+			if (Section("Swings, shouts, spells and arrows")) {
 				if (BeginGrid("gusts")) {
 					Box("Weapon swings", &s.swings,
 						"Swinging a weapon (or a fist) next to plants makes them sway a little away from the swing and shakes a few leaves off. Yours and the nearest NPCs' and creatures'.");
@@ -445,6 +445,10 @@ namespace Menu
 					BeginDisabled(!s.spells);
 					Slider("Spell strength", &s.spellStrength, 0.0f, 2.0f, "%.2fx", "How strongly spells move plants and branches.");
 					EndDisabled();
+					Box("Arrows", &s.arrows,
+						"An arrow or bolt flying through plants pushes the branches near its flight aside for a moment and knocks a leaf or two off. Where it lands in a plant, a few leaves fly. Exploding bolts blow plants away like a spell. Anyone's arrows.");
+					Box("Dragons", &s.dragons,
+						"The wind of a dragon's wings blows the plants under it away while it takes off, hovers and lands (more the lower it flies), and a landing presses them down for a moment. Its fire or frost breath holds the branches it pours through pushed aside, and its shouts reach farther, down from the air too.");
 					EndTable();
 				}
 			}

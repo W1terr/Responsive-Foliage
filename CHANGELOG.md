@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.1
+
+New
+- Arrows and bolts move plants: one flying through a bush or tree pushes the branches near its flight aside for a moment and knocks a leaf or two off, and where it lands in a plant a few leaves fly. Lighter than a spell. Exploding bolts blow the plants around them away like a fireball. Anyone's arrows; arrows already stuck in the ground or lying around are left alone (menu: Swings, shouts, spells and arrows: Arrows)
+- Dragons move plants: the wind of their wings blows the plants under them away with every wing beat while they take off, hover and land (more the lower they fly, a little when they glide past low), and a landing presses everything around flat for a moment, shakes leaves loose and brings the snow down from snowy branches. Their fire and frost breath is a wide stream that holds the branches it pours through pushed aside for as long as it is on them, their fireballs burst in the plants like a spell, and their shouts reach farther and down from the air (menu: Dragons). Vanilla, Dragonborn and modded dragons (any race with the ActorTypeDragon keyword or that flies)
+
+Changed
+- Spells, arrows and dragons share one search for the plants around you, done at most once a frame, and only while something is flying past (arrows stuck in the ground cost nothing)
+
+Fixed
+- Skyrim Flora Overhaul pines no longer bend over as a whole: its small pines (and their snow versions) are 950 units tall, just under the tree height limit (Tallest tree, 1000), so they leaned like young trees. Needle trees (pine, spruce, conifer, cedar, larch, hemlock) taller than 750 now only part their branches, like big trees; young pines and spruces still lean. Vanilla's small pine counts too
+- Skyrim Flora Overhaul's small pine (and its snow version) no longer turns as a whole when you push its branches: all its needles are one connected mesh from the ground to the top, so the whole crown was one branch bending from its foot. A tree crown built as one piece wrapped around the trunk is now cut by place, in height bands and sectors around the trunk, and each part bends out from the trunk at its own height; the needles close to the trunk stay
+- Includes 2.0.1: no more game freezes near plants with ENB frame generation and other setups that share the graphics context
+
+## 2.0.1
+
+Fixed
+- Game freezes near plants with some graphics setups (reported with ENB frame generation on NVIDIA): since 1.4 a bent plant rewrote its vertex buffer in place every frame, through the game's graphics context, which other threads (frame generation, upscalers) use too, and the driver could stop the game there waiting for the GPU. Bent plants now get a new buffer again, the way they did before 1.4, which never waits for the GPU
+
 ## 2.0
 
 New

@@ -375,7 +375,7 @@ T = {
 
 T.update({
     # ---- Swings and shouts
-    "Swings, shouts and spells": ["Coups, cris et sorts", "Schwünge, Schreie und Zauber", "Colpi, urla e incantesimi", "Golpes, gritos y hechizos", "Zamachy, krzyki i zaklęcia", "Взмахи, Крики и заклинания", "攻撃、シャウト、魔法", "揮砍、龍吼與法術", "挥砍、龙吼与法术", "Змахи, Крики та закляття", "Golpes, gritos e magias", "휘두르기, 샤우트, 주문", "Savurmalar, bağırışlar ve büyüler"],
+    "Swings, shouts, spells and arrows": ["Coups, cris, sorts et flèches", "Schwünge, Schreie, Zauber und Pfeile", "Colpi, urla, incantesimi e frecce", "Golpes, gritos, hechizos y flechas", "Zamachy, krzyki, zaklęcia i strzały", "Взмахи, Крики, заклинания и стрелы", "攻撃、シャウト、魔法、矢", "揮砍、龍吼、法術與箭矢", "挥砍、龙吼、法术与箭矢", "Змахи, Крики, закляття та стріли", "Golpes, gritos, magias e flechas", "휘두르기, 샤우트, 주문, 화살", "Savurmalar, bağırışlar, büyüler ve oklar"],
     "Weapon swings": ["Coups d'arme", "Waffenschwünge", "Colpi d'arma", "Golpes de arma", "Zamachy bronią", "Взмахи оружием", "武器の振り", "武器揮砍", "武器挥砍", "Змахи зброєю", "Golpes de arma", "무기 휘두르기", "Silah savurma"],
     "Swinging a weapon (or a fist) next to plants makes them sway a little away from the swing and shakes a few leaves off. Yours and the nearest NPCs' and creatures'.": [
         "Un coup d'arme (ou de poing) près des plantes les fait onduler un peu à l'opposé et fait tomber quelques feuilles. Les vôtres et ceux des PNJ et créatures les plus proches.",
@@ -452,6 +452,36 @@ T.update({
         "Quanto as magias movem plantas e galhos.",
         "주문이 식물과 가지를 얼마나 세게 움직이는지.",
         "Büyülerin bitkileri ve dalları ne kadar güçlü hareket ettirdiği."],
+    "Arrows": ["Flèches", "Pfeile", "Frecce", "Flechas", "Strzały", "Стрелы", "矢", "箭矢", "箭矢", "Стріли", "Flechas", "화살", "Oklar"],
+    "An arrow or bolt flying through plants pushes the branches near its flight aside for a moment and knocks a leaf or two off. Where it lands in a plant, a few leaves fly. Exploding bolts blow plants away like a spell. Anyone's arrows.": [
+        "Une flèche ou un carreau qui traverse des plantes écarte un instant les branches proches de sa trajectoire et fait tomber une feuille ou deux. Là où il se plante dans une plante, quelques feuilles volent. Les carreaux explosifs soufflent les plantes comme un sort. Les flèches de tout le monde.",
+        "Ein Pfeil oder Bolzen, der durch Pflanzen fliegt, drückt die Zweige nahe seiner Flugbahn kurz zur Seite und schlägt ein, zwei Blätter ab. Wo er in einer Pflanze landet, fliegen ein paar Blätter. Explodierende Bolzen blasen Pflanzen weg wie ein Zauber. Die Pfeile aller.",
+        "Una freccia o un dardo che attraversa le piante spinge per un attimo da parte i rami vicini alla sua traiettoria e fa cadere una foglia o due. Dove si conficca in una pianta, volano alcune foglie. I dardi esplosivi spazzano via le piante come un incantesimo. Le frecce di chiunque.",
+        "Una flecha o virote que atraviesa plantas aparta un momento las ramas cercanas a su vuelo y arranca una hoja o dos. Donde cae en una planta, vuelan unas hojas. Los virotes explosivos apartan las plantas como un hechizo. Las flechas de cualquiera.",
+        "Strzała lub bełt lecący przez rośliny na chwilę odsuwa gałęzie przy swoim torze lotu i strąca liść lub dwa. Tam, gdzie wbije się w roślinę, lecą liście. Wybuchowe bełty odrzucają rośliny jak zaklęcie. Strzały każdego.",
+        "Стрела или болт, пролетая сквозь растения, на миг отодвигает ветки у своего пути и сбивает лист-другой. Там, где она вонзается в растение, разлетается несколько листьев. Взрывные болты раздувают растения, как заклинание. Стрелы всех.",
+        "植物の中を飛ぶ矢やボルトは、軌道近くの枝を一瞬押しのけ、葉を一、二枚落とします。植物に刺さると葉が数枚舞います。爆発するボルトは魔法のように植物を吹き飛ばします。誰の矢でも。",
+        "穿過植物的箭矢或弩箭會短暫推開飛行路徑旁的枝條,並打落一兩片葉子。落在植物中時,會飛起幾片葉子。爆炸弩箭會像法術一樣吹開植物。任何人的箭矢皆是。",
+        "穿过植物的箭矢或弩箭会短暂推开飞行路径旁的枝条,并打落一两片叶子。落在植物中时,会飞起几片叶子。爆炸弩箭会像法术一样吹开植物。任何人的箭矢皆是。",
+        "Стріла чи болт, пролітаючи крізь рослини, на мить відсуває гілки біля свого шляху й збиває листок-другий. Там, де вона встромляється в рослину, розлітається кілька листків. Вибухові болти розвівають рослини, як закляття. Стріли будь-кого.",
+        "Uma flecha ou virote que atravessa plantas afasta por um instante os galhos perto do seu voo e derruba uma ou duas folhas. Onde cai numa planta, algumas folhas voam. Virotes explosivos afastam as plantas como uma magia. As flechas de qualquer um.",
+        "식물 사이로 날아가는 화살이나 볼트는 비행 경로 근처의 가지를 잠시 밀어내고 잎을 한두 장 떨어뜨립니다. 식물에 꽂히면 잎 몇 장이 날립니다. 폭발 볼트는 주문처럼 식물을 날려 보냅니다. 누구의 화살이든.",
+        "Bitkilerin arasından uçan bir ok ya da cıvata, uçuş yolunun yakınındaki dalları bir an kenara iter ve bir iki yaprak düşürür. Bir bitkiye saplandığı yerde birkaç yaprak uçuşur. Patlayan cıvatalar bitkileri bir büyü gibi savurur. Herkesin okları."],
+    "Dragons": ["Dragons", "Drachen", "Draghi", "Dragones", "Smoki", "Драконы", "ドラゴン", "巨龍", "巨龙", "Дракони", "Dragões", "드래곤", "Ejderhalar"],
+    "The wind of a dragon's wings blows the plants under it away while it takes off, hovers and lands (more the lower it flies), and a landing presses them down for a moment. Its fire or frost breath holds the branches it pours through pushed aside, and its shouts reach farther, down from the air too.": [
+        "Le vent des ailes d'un dragon souffle les plantes sous lui quand il décolle, plane sur place et atterrit (d'autant plus qu'il vole bas), et un atterrissage les plaque un instant. Son souffle de feu ou de glace tient écartées les branches qu'il traverse, et ses cris portent plus loin, même depuis les airs.",
+        "Der Wind der Drachenflügel bläst die Pflanzen unter ihm weg, wenn er abhebt, schwebt und landet (je tiefer er fliegt, desto mehr), und eine Landung drückt sie kurz nieder. Sein Feuer- oder Frostatem hält die Zweige, durch die er strömt, zur Seite gedrückt, und seine Schreie reichen weiter, auch aus der Luft.",
+        "Il vento delle ali di un drago spazza via le piante sotto di lui mentre decolla, resta sospeso e atterra (tanto più quanto vola basso), e un atterraggio le schiaccia per un attimo. Il suo soffio di fuoco o di gelo tiene scostati i rami che attraversa, e i suoi urli arrivano più lontano, anche dall'alto.",
+        "El viento de las alas de un dragón aparta las plantas bajo él cuando despega, se cierne y aterriza (más cuanto más bajo vuela), y un aterrizaje las aplasta un momento. Su aliento de fuego o escarcha mantiene apartadas las ramas por las que pasa, y sus gritos llegan más lejos, también desde el aire.",
+        "Wiatr skrzydeł smoka odpycha rośliny pod nim, gdy startuje, zawisa w powietrzu i ląduje (tym mocniej, im niżej leci), a lądowanie na chwilę je przygniata. Jego ognisty lub mroźny oddech trzyma odsunięte gałęzie, przez które płynie, a jego krzyki sięgają dalej, także z powietrza.",
+        "Ветер от крыльев дракона раздувает растения под ним, когда он взлетает, зависает и садится (тем сильнее, чем ниже он летит), а приземление на миг прижимает их к земле. Его огненное или морозное дыхание держит ветки, сквозь которые проходит, отодвинутыми, а его Крики достают дальше, в том числе с воздуха.",
+        "ドラゴンの翼の風は、離陸・ホバリング・着地のときに真下の植物を吹き飛ばし(低く飛ぶほど強く)、着地は植物を一瞬押し倒します。炎や冷気のブレスは通り道の枝を押しのけたままにし、シャウトはより遠く、空中からも届きます。",
+        "巨龍振翅的風會在牠起飛、懸停與降落時吹開身下的植物(飛得越低越強),降落時會把植物壓倒片刻。牠的火焰或冰霜吐息會讓經過的枝條保持被推開,牠的龍吼傳得更遠,在空中也能觸及。",
+        "巨龙振翅的风会在它起飞、悬停与降落时吹开身下的植物(飞得越低越强),降落时会把植物压倒片刻。它的火焰或冰霜吐息会让经过的枝条保持被推开,它的龙吼传得更远,在空中也能触及。",
+        "Вітер від крил дракона розвіює рослини під ним, коли він злітає, зависає й сідає (тим сильніше, чим нижче летить), а приземлення на мить притискає їх до землі. Його вогняний чи морозний подих тримає гілки, крізь які проходить, відсунутими, а його Крики сягають далі, зокрема з повітря.",
+        "O vento das asas de um dragão afasta as plantas abaixo dele quando decola, paira e pousa (mais quanto mais baixo voa), e um pouso as achata por um instante. Seu sopro de fogo ou gelo mantém afastados os galhos por onde passa, e seus gritos chegam mais longe, também do ar.",
+        "드래곤의 날갯짓 바람은 이륙, 정지 비행, 착지할 때 아래의 식물을 날려 보내고(낮게 날수록 강하게), 착지는 식물을 잠시 눌러 눕힙니다. 불이나 서리 숨결은 지나가는 가지를 밀어낸 채로 두고, 샤우트는 더 멀리, 공중에서도 닿습니다.",
+        "Bir ejderhanın kanatlarının rüzgârı, havalanırken, havada asılı kalırken ve inerken altındaki bitkileri savurur (ne kadar alçaktan uçarsa o kadar çok) ve iniş onları bir an yere bastırır. Ateş ya da buz nefesi geçtiği dalları kenara itilmiş tutar ve bağırışları daha uzağa, havadan da ulaşır."],
     # ---- Sounds
     "Sounds": ["Sons", "Geräusche", "Suoni", "Sonidos", "Dźwięki", "Звуки", "サウンド", "音效", "音效", "Звуки", "Sons", "소리", "Sesler"],
     "Leaf rustle": ["Bruissement des feuilles", "Blätterrascheln", "Fruscio delle foglie", "Susurro de hojas", "Szelest liści", "Шелест листьев", "葉擦れ", "葉子沙沙聲", "叶子沙沙声", "Шелест листя", "Farfalhar das folhas", "잎 바스락거림", "Yaprak hışırtısı"],
