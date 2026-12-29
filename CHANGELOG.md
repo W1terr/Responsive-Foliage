@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+Changed
+- The walk-through animation now goes by how high the plants around you really are. Branches of trees, hanging vines and bushes about as tall as you: the arm comes up to shield your face. Bushes and plants around your hips or chest: the hands push them aside low. Anything lower (mountain flowers, small ferns, low tundra shrubs): no animation and no slowdown. What counts is where most of the leaves around your body end in the plant's own mesh, so a few flower tips sticking out don't set it off, and replaced plants go by their new height
+- Once the arm is up in a tall bush it stays up until you are out of it
+
 ## 2.1
 
 New

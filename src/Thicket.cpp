@@ -29,10 +29,10 @@ namespace Thicket
 		bool  posed{ false };       // the layer is on the skeleton (to take it off once)
 		bool  leftArm{ true };      // the left hand is free (no torch)
 
-		// which animation: tree branches (one arm shields the face) or bushes (the hands push low)
-		float     sinceBranches{ 1e3f };  // seconds since Flora last found branches around you
-		bool      wantBranches{ false };  // the branches one (chosen while you are in foliage, kept as the arms go down)
-		bool      rightSide{ false };     // those branches were on your right last: the right arm goes up
+		// which animation: branches and tall bushes (one arm shields the face) or hip-high ones (the hands push low)
+		float     sinceShield{ 1e3f };    // seconds since Flora last found foliage at your face
+		bool      wantShield{ false };    // the arm one (chosen while you are in foliage, kept as the arms go down)
+		bool      rightSide{ false };     // that plant was on your right last: the right arm goes up
 		Clip::Mix mix;                    // what is on now (moves over to what is wanted in kSwap)
 
 		RE::NiPoint3 lastPos;
@@ -109,8 +109,8 @@ namespace Thicket
 			return;
 		}
 		sinceInside = 0.0f;
-		if (a_contact.branches) {
-			sinceBranches = 0.0f;
+		if (a_contact.shield) {
+			sinceShield = 0.0f;
 			if (std::abs(a_contact.side) > kSideMargin) {  // straight ahead: the arm stays the one it was
 				rightSide = a_contact.side > 0.0f;
 			}
@@ -127,7 +127,7 @@ namespace Thicket
 			return;
 		}
 		sinceInside += dt;
-		sinceBranches += dt;
+		sinceShield += dt;
 
 		const auto here = player->GetPosition();
 		if (havePos && dt > 0.0f) {
@@ -168,13 +168,13 @@ namespace Thicket
 		}
 		leftArm = !TorchInLeftHand(player);
 
-		// branches or bushes, and which arm: the one on the branches' side (a torch in the left hand: always the right
+		// the arm or the hands, and which arm: the one on the plant's side (a torch in the left hand: always the right
 		// one). Picked while you are in foliage; the arms going down after keep the last one.
 		if (inside) {
-			wantBranches = sinceBranches <= kHoldInside;
+			wantShield = sinceShield <= kHoldInside;
 		}
 		Clip::Mix want{ 0.0f, 0.0f, 0.0f };
-		if (wantBranches) {
+		if (wantShield) {
 			(rightSide || !leftArm ? want.mirrored : want.branches) = 1.0f;
 		} else {
 			want.plants = 1.0f;
@@ -192,7 +192,7 @@ namespace Thicket
 			if (logTimer >= 2.0f) {
 				logTimer = 0.0f;
 				logs::debug("walking through: in foliage {} ({}), speed {:.0f}, slowdown {:.1f}% ({}), animation {:.2f} = branches {:.2f} + mirrored {:.2f} + plants {:.2f}{} ({}); moved {:.0f} of {:.0f} asked",
-					inside, wantBranches ? (rightSide ? "branches on your right" : "branches on your left") : "bushes", speed, slow * 100.0f,
+					inside, wantShield ? (rightSide ? "at your face, on your right" : "at your face, on your left") : "hip high", speed, slow * 100.0f,
 					fighting ? "weapon out / fight" : "weapon away", weight, mix.branches, mix.mirrored, mix.plants,
 					leftArm ? "" : " (torch: left arm left alone)", Clip::StepInfo(), movedGiven, movedAsked);
 				movedAsked = 0.0f;
@@ -238,8 +238,8 @@ namespace Thicket
 		slow = 0.0f;
 		poseTime = 0.0f;
 		tracking = false;
-		sinceBranches = 1e3f;
-		wantBranches = false;
+		sinceShield = 1e3f;
+		wantShield = false;
 		mix = {};
 		Clip::ResetSteps();
 		speed = 0.0f;

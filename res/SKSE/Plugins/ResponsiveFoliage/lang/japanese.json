@@ -42,7 +42,7 @@
   "Size of a bit, times the leaf or petal it comes from.": "元の葉や花びらに対する葉片の大きさの倍率。",
   "Walking through": "茂みを抜ける",
   "Arms part the leaves": "腕で葉をかき分ける",
-  "Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches the arm on their side shields your face, through bushes your hands push them aside (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.": "武器をしまって背の高い茂みや低い枝の中を歩くと、前かがみになってかき分けます。自分の歩きの歩調に合わせて再生:枝の下では枝のある側の腕で顔をかばい、茂みでは両手で押しのけます(Meshes\\ResponsiveFoliage\\Animations\\branches.hkx、plants.hkx、上半身のみ)。隠密中とダッシュ中は無効。",
+  "Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches and in bushes about as tall as you the arm on their side shields your face, in bushes around hip height your hands push them aside, and lower plants play nothing (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.": "武器をしまって背の高い茂みや低い枝の中を歩くと、前かがみになってかき分けます。自分の歩きの歩調に合わせて再生:枝の下や自分の背丈ほどの茂みでは枝のある側の腕で顔をかばい、腰の高さほどの茂みでは両手で押しのけ、それより低い植物では再生されません(Meshes\\ResponsiveFoliage\\Animations\\branches.hkx、plants.hkx、上半身のみ)。隠密中とダッシュ中は無効。",
   "Slowdown": "減速",
   "How much slower you walk through tall bushes and low branches. 0: not at all.": "背の高い茂みや低い枝の中でどれだけ遅くなるか。0:遅くならない。",
   "Slowdown in a fight": "戦闘中の減速",

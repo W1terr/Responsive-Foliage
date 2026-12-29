@@ -421,7 +421,7 @@ namespace Menu
 			if (Section("Walking through")) {
 				if (BeginGrid("through")) {
 					Box("Arms part the leaves", &s.pushAnimation,
-						"Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches the arm on their side shields your face, through bushes your hands push them aside (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.");
+						"Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches and in bushes about as tall as you the arm on their side shields your face, in bushes around hip height your hands push them aside, and lower plants play nothing (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.");
 					float slowdown = s.slowdown * 100.0f;
 					Slider("Slowdown", &slowdown, 0.0f, 30.0f, "%.0f%%", "How much slower you walk through tall bushes and low branches. 0: not at all.");
 					s.slowdown = slowdown / 100.0f;

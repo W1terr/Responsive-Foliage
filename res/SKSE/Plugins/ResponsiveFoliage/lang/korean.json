@@ -42,7 +42,7 @@
   "Size of a bit, times the leaf or petal it comes from.": "원래 잎이나 꽃잎에 대한 조각 크기의 배수.",
   "Walking through": "덤불 통과",
   "Arms part the leaves": "팔로 잎을 헤치기",
-  "Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches the arm on their side shields your face, through bushes your hands push them aside (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.": "무기를 집어넣고 키 큰 덤불이나 낮은 가지 사이를 걸으면 몸을 숙이고 헤치며, 원래 걸음에 박자를 맞춰 재생됩니다. 가지 아래에서는 가지 쪽 팔로 얼굴을 가리고, 덤불에서는 두 손으로 밀어냅니다(Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, 상체만). 은신과 질주 중에는 재생되지 않습니다.",
+  "Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches and in bushes about as tall as you the arm on their side shields your face, in bushes around hip height your hands push them aside, and lower plants play nothing (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.": "무기를 집어넣고 키 큰 덤불이나 낮은 가지 사이를 걸으면 몸을 숙이고 헤치며, 원래 걸음에 박자를 맞춰 재생됩니다. 가지 아래나 키만 한 덤불에서는 가지 쪽 팔로 얼굴을 가리고, 엉덩이 높이의 덤불에서는 두 손으로 밀어내며, 더 낮은 식물에서는 재생되지 않습니다(Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, 상체만). 은신과 질주 중에는 재생되지 않습니다.",
   "Slowdown": "감속",
   "How much slower you walk through tall bushes and low branches. 0: not at all.": "키 큰 덤불과 낮은 가지 사이를 지날 때 얼마나 느려지는지. 0: 느려지지 않음.",
   "Slowdown in a fight": "전투 중 감속",

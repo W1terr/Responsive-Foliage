@@ -42,7 +42,7 @@
   "Size of a bit, times the leaf or petal it comes from.": "碎片大小,相对于它来源的叶子或花瓣的倍数。",
   "Walking through": "穿过枝叶",
   "Arms part the leaves": "双手拨开枝叶",
-  "Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches the arm on their side shields your face, through bushes your hands push them aside (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.": "收起武器穿过高大的灌木和低垂的树枝时,身体会前倾并将它们拨开,与你自己的步伐同步:在树枝下,树枝那一侧的手臂护住脸;在灌木中,双手将它们推开(Meshes\\ResponsiveFoliage\\Animations\\branches.hkx、plants.hkx,仅上半身)。潜行和冲刺时不会播放。",
+  "Walking through tall bushes and low branches with your weapon put away, you hunch forward and part them, in step with your own walk: under branches and in bushes about as tall as you the arm on their side shields your face, in bushes around hip height your hands push them aside, and lower plants play nothing (Meshes\\ResponsiveFoliage\\Animations\\branches.hkx, plants.hkx, upper body only). Not while sneaking or sprinting.": "收起武器穿过高大的灌木和低垂的树枝时,身体会前倾并将它们拨开,与你自己的步伐同步:在树枝下或与你差不多高的灌木中,枝叶那一侧的手臂护住脸;在齐腰高的灌木中,双手将它们推开;更矮的植物不会播放动画(Meshes\\ResponsiveFoliage\\Animations\\branches.hkx、plants.hkx,仅上半身)。潜行和冲刺时不会播放。",
   "Slowdown": "减速",
   "How much slower you walk through tall bushes and low branches. 0: not at all.": "穿过高大灌木和低垂树枝时变慢多少。0:不变慢。",
   "Slowdown in a fight": "战斗中减速",

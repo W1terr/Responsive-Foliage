@@ -67,9 +67,25 @@ namespace Branches
 	// its head, not just in the parted area around it; a_out = one such point where it is drawn now (world)
 	bool Touches(const Plant& a_plant, const Contact& a_contact, RE::NiPoint3& a_out);
 
-	// true if leaves or branches of the plant (its unbent shape) are around a_contact's body between a_low and a_high
-	// (shares of its height above its feet) within a_contact.radius: walking through foliage chest or hip high
-	bool Engulfs(const Plant& a_plant, const Contact& a_contact, float a_low, float a_high);
+	// the leaves and branches of the plant (its unbent shape) around a_contact's body, within a_contact.radius, and how
+	// high they reach: counts of its vertices between the ground and above the head
+	struct AroundLevels  // units above the feet
+	{
+		float floor{ 5.0f };  // lower than this is the ground
+		float hips{ 60.0f };
+		float face{ 100.0f };
+		float head{ 140.0f };
+	};
+	struct Around
+	{
+		int all{ 0 };   // between floor and head
+		int hips{ 0 };  // of these, above the hips level
+		int face{ 0 };  // and above the face level
+		int need{ 2 };  // fewer than this is a stray twig
+		// the foliage as a whole reaches a level, not just a few flower tips sticking out of it: a tenth of it is above
+		bool Reaches(int a_above) const { return a_above >= need && a_above * 10 >= all; }
+	};
+	Around FoliageAround(const Plant& a_plant, const Contact& a_contact, const AroundLevels& a_levels);
 
 	void Tick();  // once per frame: frees retired buffers
 

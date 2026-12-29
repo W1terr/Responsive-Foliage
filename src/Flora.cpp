@@ -1520,70 +1520,88 @@ namespace Flora
 			c.vel = a_m.vel;
 		}
 
-		// ---- walking through: tall foliage around your hips and chest (Thicket slows you and moves your arms)
+		// ---- walking through: tall foliage around your body (Thicket slows you and moves your arms). How high the
+		// foliage around you reaches decides, not the plant's name:
+		//   tree branches, hanging vines, bushes about as tall as you: an arm shields the face
+		//   bushes and plants up to your hips or chest:                the hands push them aside low
+		//   anything lower (flowers, small ferns, low shrubs):         nothing
 
 		constexpr float kThicketInterval = 0.1f;  // seconds between checks
-		constexpr float kThicketLow = 0.42f;      // foliage between your hips ...
-		constexpr float kThicketHigh = 0.9f;      // ... and your shoulders (shares of your height)
 		constexpr float kThicketReach = 1.6f;     // within this times your body's radius (where the arms are)
+		// levels, in shares of your height (your hips are at 0.53). The top tenth of the foliage has to be above them, so a
+		// bush as high as your hips has it a little lower; flowers and ferns, thinner, have to stand clearly above
+		constexpr float kHipsBush = 0.47f;
+		constexpr float kHipsPlant = 0.55f;
+		constexpr float kFaceBush = 0.8f;
+		constexpr float kFacePlant = 0.9f;
+		constexpr float kAboveHead = 1.1f;     // foliage higher than this isn't around you
+		constexpr float kUphill = 0.85f;       // a plant uphill of you still has to be this share of the hips level tall itself
+		constexpr float kFoliageTop = 0.7f;    // plants without a copy to look at: where most of the foliage ends (share of height)
 		float           sinceThicket{ 0.0f };
+		RE::FormID      shieldPlant{ 0 };        // the bush the arm is up for: it stays up until you are out of it
 
-		// your body is in a bush, a young tree, hanging vines or the low branches of a big tree that reach above your hips;
-		// trees and vines (branches: an arm shields the face) win over bushes and other plants (the hands push low)
 		Thicket::Contact InThicket(const Mover& a_m)
 		{
 			Thicket::Contact result;
-			const float      hips = a_m.pos.z + a_m.height * kThicketLow;
-			const float      shoulders = a_m.pos.z + a_m.height * kThicketHigh;
-			const auto       found = [&](const Candidate& a_c, bool a_branches) {
+			const auto       last = std::exchange(shieldPlant, 0);
+			const auto       found = [&](const Candidate& a_c, bool a_shield) {
 				result.inside = true;
-				if (a_branches) {
+				if (a_shield) {
 					// how far to your right the plant stands (its middle; for a big tree its trunk)
-					result.branches = true;
+					result.shield = true;
 					result.side = (a_c.center.x - a_m.pos.x) * a_m.axis.y - (a_c.center.y - a_m.pos.y) * a_m.axis.x;
+					shieldPlant = a_c.id;
 				}
 			};
 			for (const auto& c : nearList) {
 				if (c.grass || c.kind == Settings::kIvy || !tuning.kinds[c.kind].enabled || !HeightMeets(c, a_m)) {
 					continue;
 				}
-				const bool hanging = c.kind == Settings::kHanging;
-				const bool branches = hanging || c.kind == Settings::kTrees;
-				if (result.inside && !branches) {
-					continue;  // already in bushes: only branches can still change what you do
-				}
-				if (hanging ? (c.center.z > shoulders || c.topZ < hips) : c.center.z + c.height < hips) {
+				const bool  hanging = c.kind == Settings::kHanging;
+				const bool  tree = c.kind == Settings::kTrees;
+				const bool  bush = tree || c.kind == Settings::kBushes;
+				const float hips = a_m.height * (bush || hanging ? kHipsBush : kHipsPlant);
+				const float face = a_m.height * (bush || hanging ? kFaceBush : kFacePlant);
+				const float base = c.center.z - a_m.pos.z;  // its foot (hanging: its lowest tip) above yours
+				if (hanging ? (base > a_m.height || c.topZ < a_m.pos.z + hips) : (base + c.height < hips || c.height < hips * kUphill)) {
 					continue;  // all of it below your hips, or hanging above your head
 				}
+				// branches of a tree taller than you and hanging vines come at your face whatever height you meet them at
+				// (a sapling is as good as a bush)
+				const bool  branches = hanging || (tree && c.height >= a_m.height);
 				const auto  from = FromBody(a_m, c.center);
 				const float d2 = from.x * from.x + from.y * from.y;
 				const float reach = c.fullRadius + a_m.radius * kThicketReach;
 				if (d2 > reach * reach) {
 					continue;
 				}
-				// a plant with its own copy: its leaves and branches tell (a big tree's trunk doesn't count)
+				bool any = false;
+				bool shield = false;
 				if (const auto it = bent.find(c.id); it != bent.end() && it->second.branches) {
+					// a plant with its own copy: its leaves and branches tell (a big tree's trunk doesn't count)
 					Branches::Contact contact;
 					contact.feet = a_m.pos;
 					contact.radius = a_m.radius * kThicketReach;
 					contact.axis = a_m.axis;
 					contact.half = a_m.half;
-					contact.height = a_m.height;
-					if (Branches::Engulfs(*it->second.branches, contact, kThicketLow, kThicketHigh)) {
-						found(c, branches);
-						if (branches) {
-							return result;
-						}
-					}
-					continue;
+					Branches::AroundLevels levels;
+					// uphill of you the plant itself has to be tall too, not just stand higher
+					levels.hips = branches ? hips : std::max(hips, base + hips * kUphill);
+					levels.face = std::max(face, levels.hips);
+					levels.head = a_m.height * kAboveHead;
+					const auto around = Branches::FoliageAround(*it->second.branches, contact, levels);
+					any = branches ? around.hips >= around.need : around.Reaches(around.hips);
+					shield = any && (branches || around.Reaches(around.face) || c.id == last);
+				} else if (!c.big && !hanging) {
+					// no copy to look at: only well inside a bush or a young tree counts, by the plant's height
+					const float core = c.fullRadius / std::max(tuning.reach, 0.05f) * 0.6f + a_m.radius * 0.5f;
+					const float top = std::min(base, 0.0f) + c.height * kFoliageTop;
+					any = d2 < core * core && (branches || top >= hips);
+					shield = any && (branches || top >= face);
 				}
-				if (c.big || hanging) {
-					continue;  // no copy to look at: only well inside a bush or a young tree counts
-				}
-				const float core = c.fullRadius / std::max(tuning.reach, 0.05f) * 0.6f + a_m.radius * 0.5f;
-				if (d2 < core * core) {
-					found(c, branches);
-					if (branches) {
+				if (any) {
+					found(c, shield);
+					if (shield) {
 						return result;
 					}
 				}

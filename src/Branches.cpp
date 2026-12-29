@@ -3961,8 +3961,9 @@ namespace Branches
 		return false;
 	}
 
-	bool Engulfs(const Plant& a_plant, const Contact& a_c, float a_low, float a_high)
+	Around FoliageAround(const Plant& a_plant, const Contact& a_c, const AroundLevels& a_levels)
 	{
+		Around      out;
 		std::size_t total = 0;
 		for (const auto& m : a_plant.meshes) {
 			if (m.own && m.active && m.data && m.geometry && m.shape.size() == m.data->count) {
@@ -3970,12 +3971,11 @@ namespace Branches
 			}
 		}
 		if (total == 0) {
-			return false;
+			return out;
 		}
 		// a few thousand vertices are enough; a handful of leaves must be there, not one stray twig
 		const auto stride = static_cast<std::uint32_t>(std::max<std::size_t>(1, total / 3000));
-		const auto need = static_cast<int>(std::clamp<std::size_t>(total / stride / 400, 2, 6));
-		int        found = 0;
+		out.need = static_cast<int>(std::clamp<std::size_t>(total / stride / 400, 2, 6));
 		for (const auto& m : a_plant.meshes) {
 			if (!m.own || !m.active || !m.data || !m.geometry || m.shape.size() != m.data->count) {
 				continue;
@@ -3986,12 +3986,14 @@ namespace Branches
 			axis = axisLength > 1e-4f ? axis / axisLength : RE::NiPoint3{ 0.0f, 1.0f, 0.0f };
 			const float reach = a_c.radius * m.invScale;
 			const float half = a_c.half * m.invScale;
-			const float low = feet.z + a_c.height * a_low * m.invScale;
-			const float high = feet.z + a_c.height * a_high * m.invScale;
+			const float floor = feet.z + a_levels.floor * m.invScale;
+			const float hips = feet.z + a_levels.hips * m.invScale;
+			const float face = feet.z + a_levels.face * m.invScale;
+			const float head = feet.z + a_levels.head * m.invScale;
 			const auto& rest = m.data->pos;
 			for (std::uint32_t v = 0; v < m.data->count && v < rest.size(); v += stride) {
 				const auto& p = rest[v];
-				if (p.z < low || p.z > high || m.data->pieces[m.data->piece[v]].fixed) {
+				if (p.z < floor || p.z > head || m.data->pieces[m.data->piece[v]].fixed) {
 					continue;  // a trunk isn't foliage
 				}
 				float       dx = p.x - feet.x;
@@ -3999,12 +4001,14 @@ namespace Branches
 				const float along = std::clamp(dx * axis.x + dy * axis.y, -half, half);
 				dx -= axis.x * along;
 				dy -= axis.y * along;
-				if (dx * dx + dy * dy <= reach * reach && ++found >= need) {
-					return true;
+				if (dx * dx + dy * dy <= reach * reach) {
+					++out.all;
+					out.hips += p.z >= hips ? 1 : 0;
+					out.face += p.z >= face ? 1 : 0;
 				}
 			}
 		}
-		return false;
+		return out;
 	}
 
 	void Tick()
