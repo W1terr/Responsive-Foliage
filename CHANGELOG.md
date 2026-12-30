@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.2
+
+Fixed
+- Twisted forearms, or hands staying behind while the arms move, during the walk-through animation (until you re-equipped your clothes)
+
 ## 2.1.1
 
 Changed

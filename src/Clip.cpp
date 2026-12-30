@@ -1178,6 +1178,66 @@ namespace Clip
 		RE::NiPointer<RE::NiAVObject> leftFoot;
 		RE::NiPointer<RE::NiAVObject> rightFoot;
 		std::vector<Joint>            joints;  // the upper body bones of all clips
+
+		// The skeleton keeps its bones twice: as nodes, made only when something asks for them (as Bind does), and in a
+		// flat list with a world transform of its own. Clothes and body parts put on before a bone had its node read the
+		// list for as long as they are worn, so a pose set on the nodes alone never reaches them (twisted forearms, hands
+		// left behind by the arms).
+		RE::NiPointer<RE::BSFlattenedBoneTree> tree;
+		std::vector<std::uint32_t>             treeBones;  // its entries from the spine up, parents first
+
+		void BindTree(RE::NiAVObject* a_root)
+		{
+			for (auto* at = spine.get(); at && !tree; at = at->parent) {
+				tree.reset(netimmerse_cast<RE::BSFlattenedBoneTree*>(at));
+			}
+			if (!tree) {
+				RE::BSVisit::TraverseScenegraphObjects(a_root, [](RE::NiAVObject* a_object) {
+					tree.reset(netimmerse_cast<RE::BSFlattenedBoneTree*>(a_object));
+					return tree ? RE::BSVisit::BSVisitControl::kStop : RE::BSVisit::BSVisitControl::kContinue;
+				});
+			}
+			if (!tree) {
+				logs::debug("walk-through animation: the skeleton has no bone list, only nodes");
+				return;
+			}
+			const auto& data = tree->GetRuntimeData();
+			if (!data.boneEntries || !spine) {
+				return;
+			}
+			std::vector<bool> posed(data.numBones, false);
+			for (std::uint32_t i = 0; i < data.numBones; ++i) {
+				const auto& bone = data.boneEntries[i];
+				const auto  parent = static_cast<std::uint32_t>(std::max<int>(bone.parentIndex, 0));
+				const bool  below = bone.parentIndex >= 0 && parent < i && posed[parent];
+				if (below || bone.node == spine.get() || bone.nodeName == spine->name) {
+					posed[i] = true;
+					treeBones.push_back(i);
+				}
+			}
+			logs::debug("walk-through animation: {} of the {} bones in the skeleton's list follow the pose", treeBones.size(), data.numBones);
+		}
+
+		// the pose on the nodes, into the skeleton's own list
+		void SyncTree()
+		{
+			if (!tree) {
+				return;
+			}
+			const auto& data = tree->GetRuntimeData();
+			for (const auto i : treeBones) {
+				if (!data.boneEntries || i >= data.numBones) {
+					return;
+				}
+				auto& bone = data.boneEntries[i];
+				if (bone.node) {
+					bone.world = bone.node->world;
+				} else if (bone.parentIndex >= 0) {
+					bone.world = data.boneEntries[bone.parentIndex].world * bone.local;
+				}
+			}
+		}
+
 		bool Same(const NiMatrix3& a, const NiMatrix3& b)
 		{
 			for (int r = 0; r < 3; ++r) {
@@ -1223,6 +1283,7 @@ namespace Clip
 				}
 			}
 			std::erase_if(joints, [](const Joint& a_joint) { return !a_joint.node; });
+			BindTree(a_root);
 			logs::debug("walk-through animation: {} of {} upper body bones found on the skeleton; feet {}", found, names.size(),
 				npcRoot && leftFoot && rightFoot ? "found" : "NOT found (plays at your speed)");
 		}
@@ -1434,6 +1495,7 @@ namespace Clip
 		if (changed) {
 			RE::NiUpdateData context{};
 			(spine ? spine.get() : a_root)->Update(context);
+			SyncTree();
 		}
 	}
 
@@ -1449,7 +1511,10 @@ namespace Clip
 		if (changed && root) {
 			RE::NiUpdateData context{};
 			(spine ? spine.get() : root.get())->Update(context);
+			SyncTree();
 		}
+		tree.reset();
+		treeBones.clear();
 		joints.clear();
 		spine.reset();
 		npcRoot.reset();
