@@ -48,6 +48,16 @@ namespace Flora
 		constexpr float kHangReturnTime = 1.6f;    // hanging vines swing back slower
 		constexpr float kHangSpringiness = 0.8f;   // and sway to and fro a few times, like a pendulum
 		constexpr std::size_t kMaxWakes = 3;       // spells moving one plant's branches at once
+		constexpr float kMeadowRadius = 350.0f;    // grass models reaching farther than this from their middle are merged meadows
+		constexpr float kMeadowReach = 3400.0f;    // the reference of a meadow can stand this far from its farthest tuft
+		constexpr float kTuftRange = 500.0f;       // single city grass tufts (thousands of them): only this close to someone ...
+		constexpr float kTuftRangeYou = 1400.0f;   // ... or this close to you (shouts and spells)
+		// flowers in city grass (Grass Of The Cities' sunflowers) are solid as wide as their leaves: nobody gets closer than
+		// their edge, so they are pushed from farther away and harder
+		constexpr float kFlowerWidth = 2.0f;
+		constexpr float kFlowerPush = 2.0f;
+		constexpr float kFlowerLean = 70.0f;       // they lean away from bodies this far beyond their edge
+		constexpr float kFlowerRow = 130.0f;       // several grown together (half their width): they only part
 		constexpr float kConiferHeight = 750.0f;   // needle trees taller than this only part their branches
 
 		struct BaseInfo
@@ -56,6 +66,8 @@ namespace Flora
 			bool         snowy{ false };  // a snow or winter model: shakes snow off when walked through
 			bool         grass{ false };  // a placed grass clump: silent (grass makes no sound)
 			bool         row{ false };    // a hedge or a long row of bush: only its leaves part, it never leans whole
+			bool         meadow{ false };  // many tufts merged into one model: moved tile by tile (Branches::TilesOf)
+			bool         tuft{ false };    // one of a city's thousands of single grass tufts (Grass Of The Cities)
 			bool         conifer{ false };  // a needle tree (pine, spruce): a stiff trunk up through the crown
 			Kind         kind{ Settings::kOther };
 			RE::NiPoint3 min;
@@ -66,7 +78,7 @@ namespace Flora
 		struct Candidate
 		{
 			RE::ObjectRefHandle handle;
-			RE::FormID          id{ 0 };
+			std::uint64_t       id{ 0 };  // the reference's FormID; tiles of a meadow: (tile + 1) << 32 on top
 			RE::NiPoint3        center;  // middle of the plant (x, y) at its base (z)
 			float               radius{ 0.0f };      // detection area of the whole-plant lean
 			float               fullRadius{ 0.0f };  // half the plant's width: its branches reach this far
@@ -76,6 +88,10 @@ namespace Flora
 			bool                snowy{ false };
 			bool                grass{ false };
 			bool                row{ false };    // hedge: parts, never leans whole
+			bool                meadow{ false };  // stands for all its tiles until AddPlant puts them in its place
+			bool                tuft{ false };
+			int                 tile{ -1 };       // a tile of a meadow
+			RE::NiPoint2        half;             // and half its box
 			float               topZ{ 0.0f };    // hanging plants: where they hang from (world z)
 			RE::NiPoint3        pivot;           // hanging plants: the top they swing from, in the root's space
 		};
@@ -172,6 +188,9 @@ namespace Flora
 				bool              started{ false };
 			};
 			std::vector<Wake>   wakes;
+			int                 tile{ -1 };  // a tile of a meadow: the root is everyone's and never moves
+			bool                tuft{ false };
+			RE::NiPoint3        center;
 			Branches::PlantPtr  branches;
 			bool                branchesTried{ false };
 			Kind                kind{ Settings::kOther };
@@ -188,6 +207,8 @@ namespace Flora
 
 		std::unordered_map<const RE::TESBoundObject*, BaseInfo> bases;
 		std::unordered_map<const RE::TESBoundObject*, bool>     nirnroots;   // per base: a nirnroot (activators are asked every scan)
+		std::unordered_set<const RE::TESBoundObject*>           meadowBases;  // models that may be meadows, found once
+		bool                                                    meadowsFound{ false };
 		std::unordered_set<RE::FormID>                          nearLogged;  // detailed log: references next to you already listed
 		std::unordered_map<RE::FormID, bool>                    scripted;    // per reference: a script is placed on it (asked once)
 		std::vector<Candidate>                                  nearList;
@@ -196,7 +217,7 @@ namespace Flora
 		std::uint32_t                                           scanRevision{ 0 };
 		std::vector<Mover>                                      movers;
 		std::vector<Mover>                                      previous;  // movers before the last gather (kept state)
-		std::unordered_map<RE::FormID, Bent>                    bent;
+		std::unordered_map<std::uint64_t, Bent>                 bent;
 
 		float        sinceScan{ kScanInterval };
 		RE::NiPoint3 scanPos;
@@ -359,6 +380,47 @@ namespace Flora
 			return total > 0.0 && ivy >= 0.6 * total;
 		}
 
+		// Grass Of The Cities (and its per-city plugins): tufts placed one by one, or merged into big city sections
+		bool InCityGrass(std::string_view a_path) { return a_path.find("grassofthecities\\") != std::string_view::npos; }
+
+		// a model that could be a whole meadow of merged tufts, by its name; its mesh decides. The folder and the other words
+		// say nothing (Whiterun True Grass: architecture\whiterun\plants\WRCommonHousePlatform01Grass.nif), and neither do
+		// the record's bounds (made up: 77 units there, 4096 in Grass Of The Cities)
+		bool MayBeMeadow(const RE::TESBoundObject* a_base, std::string_view a_path, std::string_view a_file)
+		{
+			return a_base->Is(RE::FormType::Tree) && a_file.find("grass") != std::string_view::npos &&
+			       (!InCityGrass(a_path) || a_file.find("section") != std::string_view::npos);
+		}
+
+		// the models that may be meadows: their references stand far from most of their grass, so only for them the scan
+		// reaches farther
+		void FindMeadows()
+		{
+			if (std::exchange(meadowsFound, true)) {
+				return;
+			}
+			auto* const data = RE::TESDataHandler::GetSingleton();
+			if (!data) {
+				return;
+			}
+			const auto look = [&](RE::TESBoundObject* a_base) {
+				const char* model = a_base ? ModelOf(a_base) : nullptr;
+				if (!model || !*model) {
+					return;
+				}
+				const auto  path = Lower(model);
+				const auto  slash = path.find_last_of('\\');
+				const auto  file = std::string_view(path).substr(slash == std::string::npos ? 0 : slash + 1);
+				if (MayBeMeadow(a_base, path, file)) {
+					meadowBases.insert(a_base);
+				}
+			};
+			for (auto* const tree : data->GetFormArray<RE::TESObjectTREE>()) {
+				look(tree);
+			}
+			logs::debug("{} models may be whole meadows of merged grass", meadowBases.size());
+		}
+
 		// a_ref: a loaded reference of a_base, measured when the record has no object bounds; a_retry: decide again
 		// later (no bounds and nothing loaded to measure yet)
 		BaseInfo Classify(RE::TESBoundObject* a_base, RE::TESObjectREFR* a_ref, std::string& a_why, bool& a_retry)
@@ -370,6 +432,37 @@ namespace Flora
 				a_why = "no model";
 				return info;
 			}
+			const auto path = Lower(model);
+			const auto file = std::string_view(path).substr(path.find_last_of('\\') == std::string::npos ? 0 : path.find_last_of('\\') + 1);
+			auto* const loaded = a_ref ? a_ref->Get3D() : nullptr;
+			const bool  cityGrass = InCityGrass(path);
+			if (MayBeMeadow(a_base, path, file)) {
+				if (!loaded) {
+					a_why = "model not loaded yet";
+					a_retry = true;
+					return info;
+				}
+				if (cityGrass || loaded->worldBound.radius > kMeadowRadius * std::max(loaded->world.scale, 0.01f)) {
+					const auto look = Branches::LookOf(loaded);
+					if (look.sways && look.leafCards && !look.water && !look.skipped) {
+						std::span<const Branches::Tile> tiles;
+						const auto                      state = Branches::TilesOf(loaded, tiles);
+						if (state == Branches::TileState::kPending) {
+							a_why = "a meadow, still being cut into tiles";
+							a_retry = true;
+							return info;
+						}
+						if (state == Branches::TileState::kReady) {
+							info.kind = Settings::kPlants;
+							info.plant = true;
+							info.grass = true;
+							info.meadow = true;
+							a_why = "a meadow, moved tile by tile";
+							return info;
+						}
+					}
+				}
+			}
 			const auto& bound = a_base->boundData;
 			info.min = { static_cast<float>(bound.boundMin.x), static_cast<float>(bound.boundMin.y), static_cast<float>(bound.boundMin.z) };
 			info.max = { static_cast<float>(bound.boundMax.x), static_cast<float>(bound.boundMax.y), static_cast<float>(bound.boundMax.z) };
@@ -377,9 +470,9 @@ namespace Flora
 			if (nirnroot && info.max.z > 0.0f) {
 				info.min.z = std::max(info.min.z, 0.0f);  // the root under the ground doesn't count
 			}
-			// records made without object bounds (OBND 0 0 0, e.g. Grumbledook's sword fern variants): measure the model
-			auto* const loaded = a_ref ? a_ref->Get3D() : nullptr;
-			if (info.max.x - info.min.x < 1.0f && info.max.y - info.min.y < 1.0f && info.max.z - info.min.z < 1.0f) {
+			// records made without object bounds (OBND 0 0 0, e.g. Grumbledook's sword fern variants), or all with the same
+			// made-up ones (Grass Of The Cities' tufts: 64 x 64 x 64): measure the model
+			if (cityGrass || (info.max.x - info.min.x < 1.0f && info.max.y - info.min.y < 1.0f && info.max.z - info.min.z < 1.0f)) {
 				if (!loaded || !Branches::ModelBox(loaded, info.min, info.max)) {
 					a_why = "no object bounds and no model loaded to measure";
 					a_retry = true;
@@ -418,8 +511,6 @@ namespace Flora
 				a_why = "too flat or too small";
 				return info;
 			}
-			const auto path = Lower(model);
-			const auto file = std::string_view(path).substr(path.find_last_of('\\') == std::string::npos ? 0 : path.find_last_of('\\') + 1);
 			// ivy on walls (vanilla Architecture\Farmhouse\Ivy01..03 and their variants): its leaves lift off the wall
 			// where someone brushes past. Walls and fences that come with ivy grown on them stay still. A tree or bush with
 			// ivy grown on it (WardenWood) stands on its base like any tree: it is that tree, not wall ivy (as wall ivy every
@@ -570,6 +661,12 @@ namespace Flora
 			info.snowy = (HasAny(path, { "snow", "winter" }) || HasAny(fullEdid, { "snow", "winter" })) && !HasAny(path, { "snowberr" }) &&
 			             !HasAny(fullEdid, { "snowberr" });
 			info.grass = info.kind == Settings::kPlants && HasAny(names, { "grass", "sedge", "reed", "cattail", "wheat", "tundra" });
+			if (cityGrass) {
+				// small plants among it are grass cards like the rest; too many at once for sounds and snow of their own
+				info.tuft = true;
+				info.grass = !HasAny(file, { "flower" });
+				info.snowy = false;
+			}
 			// hedges and long rows of bush (Witcherun's hedges stand in lines): one tilting whole looks wrong beside the
 			// straight ones next to it
 			const float sideX = info.max.x - info.min.x;
@@ -598,6 +695,9 @@ namespace Flora
 				return notYet;
 			}
 			made.why = why;
+			if (!made.meadow) {
+				meadowBases.erase(a_base);
+			}
 			const auto& info = bases.emplace(a_base, made).first->second;
 			if (tuning.debugLog && classifiedLogged < 400) {
 				++classifiedLogged;
@@ -923,6 +1023,19 @@ namespace Flora
 				a_why = info.why.empty() ? std::string_view("not measured yet") : std::string_view(info.why);
 				return false;
 			}
+			if (info.tuft) {
+				// thousands of them in a city: only those someone may touch
+				const auto  at = a_ref->GetPosition();
+				const auto* you = RE::PlayerCharacter::GetSingleton();
+				const auto  within = [&](const RE::NiPoint3& a_who, float a_range) {
+                    const float dx = at.x - a_who.x;
+                    const float dy = at.y - a_who.y;
+                    return dx * dx + dy * dy < a_range * a_range;
+				};
+				if (!within(you->GetPosition(), kTuftRangeYou) && std::ranges::none_of(movers, [&](const Mover& a_m) { return within(a_m.pos, kTuftRange); })) {
+					return false;
+				}
+			}
 			if (ignoredRefs.contains(a_ref->GetFormID()) || ignoredBases.contains(base->GetFormID())) {
 				a_why = kIgnoredWhy;
 				return false;
@@ -950,6 +1063,20 @@ namespace Flora
 				a_why = "has a script attached (quest or scene object)";
 				return false;
 			}
+			if (info.meadow) {
+				a_c.handle = a_ref->GetHandle();
+				a_c.id = a_ref->GetFormID();
+				a_c.kind = info.kind;
+				a_c.grass = true;
+				a_c.row = true;
+				a_c.meadow = true;
+				a_c.center = root->world.translate;
+				if (tuning.parting <= 0.0f) {
+					a_why = "a meadow only parts, and Branch parting is off";
+					return false;
+				}
+				return true;
+			}
 			const float scale = a_ref->GetScale();
 			const float width = std::max(info.max.x - info.min.x, info.max.y - info.min.y) * scale;
 			const float height = (info.max.z - info.min.z) * scale;
@@ -971,8 +1098,12 @@ namespace Flora
 			a_c.big = big;
 			a_c.snowy = info.snowy;
 			a_c.grass = info.grass;
+			a_c.tuft = info.tuft;
 			a_c.radius = big ? 0.5f * width : 0.5f * width * kReachShare[info.kind] * tuning.reach;
 			a_c.fullRadius = 0.5f * width * tuning.reach;
+			if (a_c.tuft && !a_c.grass) {
+				a_c.radius = a_c.fullRadius + kFlowerLean;
+			}
 			a_c.row = info.row;
 			const RE::NiPoint3 middle{ 0.5f * (info.min.x + info.max.x), 0.5f * (info.min.y + info.max.y), 0.0f };
 			a_c.center = root->world.translate + root->world.rotate * middle * root->world.scale;
@@ -989,6 +1120,67 @@ namespace Flora
 			return true;
 		}
 
+		// a plant into a list; a meadow as its tiles within a_range of a_here. Gives how far the nearest is (squared)
+		float AddPlant(RE::TESObjectREFR* a_ref, const Candidate& a_c, const RE::NiPoint3& a_here, float a_range, std::vector<Candidate>& a_out)
+		{
+			if (!a_c.meadow) {
+				const float d2 = a_ref->GetPosition().GetSquaredDistance(a_here);
+				if (d2 <= a_range * a_range) {
+					a_out.push_back(a_c);
+				}
+				return d2;
+			}
+			float                           nearest = FLT_MAX;
+			std::span<const Branches::Tile> tiles;
+			auto* const                     root = a_ref->Get3D();
+			if (!root || Branches::TilesOf(root, tiles) != Branches::TileState::kReady) {
+				return nearest;
+			}
+			const auto& world = root->world;
+			const auto& r = world.rotate.entry;
+			for (std::size_t i = 0; i < tiles.size(); ++i) {
+				const auto&  t = tiles[i];
+				const auto   half = (t.max - t.min) * (0.5f * world.scale);
+				const auto   middle = world * ((t.min + t.max) * 0.5f);
+				RE::NiPoint2 box{ std::abs(r[0][0]) * half.x + std::abs(r[0][1]) * half.y, std::abs(r[1][0]) * half.x + std::abs(r[1][1]) * half.y };
+				const float  dx = std::max(std::abs(middle.x - a_here.x) - box.x, 0.0f);
+				const float  dy = std::max(std::abs(middle.y - a_here.y) - box.y, 0.0f);
+				const float  d2 = dx * dx + dy * dy;
+				if (d2 > a_range * a_range) {
+					continue;
+				}
+				nearest = std::min(nearest, d2);
+				auto& c = a_out.emplace_back(a_c);
+				c.meadow = false;
+				c.id = (static_cast<std::uint64_t>(i) + 1) << 32 | a_c.id;
+				c.tile = static_cast<int>(i);
+				c.half = box;
+				c.grass = t.grass;
+				c.center = { middle.x, middle.y, middle.z - half.z };
+				c.height = 2.0f * half.z;
+				c.radius = std::max(box.x, box.y);
+				c.fullRadius = c.radius;
+				if (!t.grass) {
+					c.row = c.fullRadius > kFlowerRow;
+					c.radius += kFlowerLean;
+				}
+			}
+			return nearest;
+		}
+
+		// a flower in city grass, merged or on its own (Candidate or Bent)
+		bool Flower(const auto& a_p) { return (a_p.tile >= 0 || a_p.tuft) && !a_p.grass; }
+
+		// where a body meets the plant: its middle; in a tile, the nearest point of its box (grass all over it)
+		RE::NiPoint3 MeetingPoint(const Candidate& a_c, const Mover& a_m)
+		{
+			if (a_c.tile < 0) {
+				return a_c.center;
+			}
+			return { std::clamp(a_m.pos.x, a_c.center.x - a_c.half.x, a_c.center.x + a_c.half.x),
+				std::clamp(a_m.pos.y, a_c.center.y - a_c.half.y, a_c.center.y + a_c.half.y), a_c.center.z };
+		}
+
 		void Scan()
 		{
 			auto* const player = RE::PlayerCharacter::GetSingleton();
@@ -1002,12 +1194,16 @@ namespace Flora
 			const float radius = 800.0f + (others ? tuning.actorRange : 0.0f);
 			const auto  here = player->GetPosition();
 			const float range2 = tuning.actorRange * tuning.actorRange;
+			FindMeadows();
 			std::vector<Candidate>                    found;
 			std::vector<std::pair<float, RE::Actor*>> corpses;
 			std::vector<NearbyPlant>                  listed;
 			const float                               listRange2 = kNearbyRange * kNearbyRange;
-			tes->ForEachReferenceInRange(player, radius, [&](RE::TESObjectREFR* a_ref) {
+			tes->ForEachReferenceInRange(player, meadowBases.empty() ? radius : std::max(radius, kMeadowReach), [&](RE::TESObjectREFR* a_ref) {
 				if (!a_ref) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				if (!meadowBases.empty() && a_ref->GetPosition().GetSquaredDistance(here) > radius * radius && !meadowBases.contains(a_ref->GetBaseObject())) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				if (tuning.deadBodies && a_ref->GetFormType() == RE::FormType::ActorCharacter && a_ref != player) {
@@ -1022,13 +1218,10 @@ namespace Flora
 				Candidate        c;
 				std::string_view why;
 				const bool       ok = MakeCandidate(a_ref, c, why);
-				if (ok) {
-					found.push_back(c);
-				}
+				const float      d2 = ok ? AddPlant(a_ref, c, here, radius, found) : a_ref->GetPosition().GetSquaredDistance(here);
 				if (!ok && why.empty()) {
 					return RE::BSContainer::ForEachResult::kContinue;  // no plant-like object at all
 				}
-				const float d2 = a_ref->GetPosition().GetSquaredDistance(here);
 				// for the Nearby plants page: what moves, and what was ignored there (to bring it back); the distance
 				// stays squared until the nearest are picked
 				if (const bool ignored = !ok && why == kIgnoredWhy; (ok || ignored) && d2 < listRange2) {
@@ -1147,6 +1340,9 @@ namespace Flora
 		// every frame: the game may have recomputed the bounds since our lean, without room for the leaning top
 		void KeepBounds(Bent& a_b)
 		{
+			if (a_b.tile >= 0) {
+				return;  // its copies carry their own bounds
+			}
 			auto* const root = a_b.root.get();
 			const auto  shown = Shown(a_b);
 			const float k = std::min(std::sqrt(shown.x * shown.x + shown.y * shown.y), kMaxSin);
@@ -1319,6 +1515,13 @@ namespace Flora
 		{
 			auto* const root = a_b.root.get();
 			const auto  drawn = Shown(a_b);
+			if (a_b.tile >= 0) {
+				if (a_b.branches) {
+					Branches::Sway(*a_b.branches, RootRest(a_b), drawn);
+				}
+				a_b.shown = drawn;
+				return;
+			}
 			const auto  lean = LeanMatrix(drawn);
 			RE::NiMatrix3 parent;
 			if (root->parent) {
@@ -1354,7 +1557,7 @@ namespace Flora
 		{
 			a_b.branches.reset();  // the meshes get their shared vertex buffers back
 			auto* const root = a_b.root.get();
-			if (!root) {
+			if (!root || a_b.tile >= 0) {
 				return;
 			}
 			const auto ref = a_b.handle.get();
@@ -1470,8 +1673,9 @@ namespace Flora
 				if (!m.valid || !HeightMeets(a_c, m)) {
 					continue;
 				}
-				const float reach = a_c.fullRadius + m.radius * 2.4f * tuning.partingWidth;
-				const auto  from = FromBody(m, a_c.center);
+				const float wide = Flower(a_c) ? kFlowerWidth : 1.0f;
+				const float reach = (a_c.tile < 0 ? a_c.fullRadius : 0.0f) + m.radius * 2.4f * tuning.partingWidth * wide;
+				const auto  from = FromBody(m, MeetingPoint(a_c, m));
 				if (from.x * from.x + from.y * from.y < reach * reach) {
 					a_out[n++] = i;
 				}
@@ -1538,7 +1742,7 @@ namespace Flora
 		constexpr float kUphill = 0.85f;       // a plant uphill of you still has to be this share of the hips level tall itself
 		constexpr float kFoliageTop = 0.7f;    // plants without a copy to look at: where most of the foliage ends (share of height)
 		float           sinceThicket{ 0.0f };
-		RE::FormID      shieldPlant{ 0 };        // the bush the arm is up for: it stays up until you are out of it
+		std::uint64_t   shieldPlant{ 0 };        // the bush the arm is up for: it stays up until you are out of it
 
 		Thicket::Contact InThicket(const Mover& a_m)
 		{
@@ -1692,14 +1896,17 @@ namespace Flora
 			}
 			// big trees are heavy (thousands of vertices each): two at a time
 			const bool bigRoom = !a_b.big || std::ranges::count_if(bent, [](const auto& a_e) { return a_e.second.big && a_e.second.branches; }) < 2;
-			if (!a_b.branches && !a_b.branchesTried && bigRoom && Branches::Attached() < tuning.maxBranchPlants &&
+			// squares of grass leave some room for the plants among them
+			const int room = a_b.tile >= 0 && a_b.grass ? std::max(1, tuning.maxBranchPlants * 3 / 4) : tuning.maxBranchPlants;
+			if (!a_b.branches && !a_b.branchesTried && bigRoom && Branches::Attached() < room &&
 				(!a_gustOnly || attachBudget > 0)) {
 				if (a_gustOnly) {
 					--attachBudget;
 				}
 				a_b.branchesTried = true;
-				a_b.branches = Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f, a_b.kind == Settings::kIvy,
-					a_b.kind == Settings::kTrees);
+				a_b.branches = a_b.tile >= 0 ? Branches::AttachTile(a_b.root.get(), RootRest(a_b), static_cast<std::size_t>(a_b.tile)) :
+				                               Branches::Attach(a_b.root.get(), RootRest(a_b), tuning.particles > 0.0f, a_b.kind == Settings::kIvy,
+												   a_b.kind == Settings::kTrees, a_b.tuft);
 				if (!a_b.branches && Branches::Waiting()) {
 					a_b.branchesTried = false;  // its model is still worked out in the background: again next frame
 				}
@@ -1728,11 +1935,14 @@ namespace Flora
 				const Branches::BitTuning bits{ tuning.particles, tuning.particleLife, tuning.particleSize };
 				// bushes and young trees: stiffer, longer branches, pushed further so it shows
 				// (ivy: its kind's strength, 0.5 by default = as far as other leaves)
-				const float kindScale = a_b.kind == Settings::kBushes ? 1.35f :
+				const bool  flower = Flower(a_b);
+				const float kindScale = flower ? kFlowerPush :
+				                        a_b.kind == Settings::kBushes ? 1.35f :
 				                        a_b.kind == Settings::kTrees  ? 1.6f :
 				                        a_b.kind == Settings::kIvy    ? 2.0f * tuning.kinds[Settings::kIvy].strength :
 				                                                        1.0f;
-				Branches::Deform(*a_b.branches, std::span(contacts.data(), n), tuning.parting * kindScale, tuning.partingWidth, bits, a_dt);
+				Branches::Deform(*a_b.branches, std::span(contacts.data(), n), tuning.parting * kindScale,
+					tuning.partingWidth * (flower ? kFlowerWidth : 1.0f), bits, a_dt);
 			}
 		}
 
@@ -1807,7 +2017,7 @@ namespace Flora
 			if (a_b.grass || (!leaves && !snaps)) {
 				return;
 			}
-			const auto center = a_b.root->world.translate;
+			const auto center = a_b.tile >= 0 ? a_b.center : a_b.root->world.translate;
 			for (auto& slot : a_b.slots) {
 				const auto& c = slot.contact;
 				const float speed = std::sqrt(c.vel.x * c.vel.x + c.vel.y * c.vel.y);
@@ -2039,7 +2249,10 @@ namespace Flora
 			b.big = a_c.big;
 			b.snowy = a_c.snowy;
 			b.grass = a_c.grass;
-			b.height = a_c.height;
+			b.height = a_c.tile >= 0 && a_c.grass ? std::min(a_c.height, 80.0f) : a_c.height;  // (a tile's box holds its slope too)
+			b.tile = a_c.tile;
+			b.tuft = a_c.tuft;
+			b.center = a_c.center;
 			b.hanging = a_c.kind == Settings::kHanging;
 			b.pivot = a_c.pivot;
 			b.root = RE::NiPointer<RE::NiAVObject>(root);
@@ -2047,7 +2260,9 @@ namespace Flora
 			b.written = root->local.rotate;
 			b.restTranslate = root->local.translate;
 			b.writtenTranslate = root->local.translate;
-			FindPins(b);
+			if (b.tile < 0) {
+				FindPins(b);
+			}
 			if (tuning.debugLog && bentLogged < 60) {
 				++bentLogged;
 				const auto* base = ref->GetBaseObject();
@@ -2075,7 +2290,7 @@ namespace Flora
 			g.drift = std::max(g.used ? g.drift : 0.0f, a_shout ? 90.0f : 30.0f);
 			// a swing reaches about as high as the one swinging, a shout the whole plant
 			g.top = std::max(g.used ? g.top : 0.0f, a_shout ? 1e5f : a_height * 1.5f);
-			if (a_bits && tuning.particles > 0.0f && tuning.parting > 0.0f && !b->grass && !b->big) {
+			if (a_bits && tuning.particles > 0.0f && tuning.parting > 0.0f && !b->grass && !b->big && b->tile < 0) {
 				g.burst += power * (a_shout ? Random(1.0f, 2.5f) : Random(0.3f, 1.0f));
 				g.bits = true;
 			}
@@ -2151,15 +2366,13 @@ namespace Flora
 				float        edge;
 			};
 			std::vector<Reached> reached;
-			tes->ForEachReferenceInRange(a_actor, reach + 260.0f, [&](RE::TESObjectREFR* a_ref) {
-				Candidate        c;
-				std::string_view why;
-				if (!a_ref || !MakeCandidate(a_ref, c, why) || (!a_shout && c.big) || c.kind == Settings::kIvy) {
-					return RE::BSContainer::ForEachResult::kContinue;  // a blade doesn't move a big tree
+			const auto consider = [&](const Candidate& c) {
+				if ((!a_shout && c.big) || c.kind == Settings::kIvy) {
+					return;  // a blade doesn't move a big tree
 				}
 				const float dz = c.center.z - origin.z;
 				if (a_shout ? std::abs(dz) > (dragon ? 1200.0f : 600.0f) : (dz < -120.0f || dz > height)) {
-					return RE::BSContainer::ForEachResult::kContinue;
+					return;
 				}
 				RE::NiPoint2 from{ c.center.x - origin.x, c.center.y - origin.y };
 				const float  dist = std::sqrt(from.x * from.x + from.y * from.y);
@@ -2183,8 +2396,20 @@ namespace Flora
 				if (power > 0.02f) {
 					reached.push_back({ c, dir, power, edge });
 				}
+			};
+			tes->ForEachReferenceInRange(a_actor, reach + 260.0f, [&](RE::TESObjectREFR* a_ref) {
+				Candidate        c;
+				std::string_view why;
+				if (a_ref && MakeCandidate(a_ref, c, why) && !c.meadow) {
+					consider(c);
+				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
+			for (const auto& c : scannedPlants) {
+				if (c.tile >= 0) {
+					consider(c);
+				}
+			}
 			// the nearest ones: a shout in a forest reaches hundreds of plants. Leaves fall only from the few closest
 			// (each needs a copy of its mesh, too heavy for many at once)
 			std::ranges::sort(reached, {}, &Reached::edge);
@@ -2263,7 +2488,7 @@ namespace Flora
 			bool                           hit{ false };     // its impact was seen
 			bool                           seen{ false };
 			int                            rustles{ 0 };
-			std::unordered_set<RE::FormID> reached;  // plants it already went past
+			std::unordered_set<std::uint64_t> reached;  // plants it already went past
 		};
 		std::vector<Flying>               flyingSpells;
 		std::vector<Candidate>            magicPlants;
@@ -2343,7 +2568,7 @@ namespace Flora
 				Candidate        c;
 				std::string_view why;
 				if (a_ref && MakeCandidate(a_ref, c, why)) {
-					magicPlants.push_back(c);
+					AddPlant(a_ref, c, here, kMagicScanRange, magicPlants);
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
@@ -3133,7 +3358,7 @@ namespace Flora
 				it = bent.erase(it);  // unloaded or replaced: the new 3D stands as loaded
 				continue;
 			}
-			if (root->local.rotate != b.written || (b.hanging && root->local.translate != b.writtenTranslate)) {
+			if (b.tile < 0 && (root->local.rotate != b.written || (b.hanging && root->local.translate != b.writtenTranslate))) {
 				b.rest = root->local.rotate;  // the game turned it (moved by a script): that's its new rest
 				b.written = b.rest;
 				if (b.hanging) {
@@ -3147,9 +3372,11 @@ namespace Flora
 			const bool  bodies = SpringSlots(b, dt);
 			const bool  wakes = SpringWakes(b, dt);
 			// branch copies: for bodies and passing spells, and for a gust only while it has leaves to shake loose
-			const bool  slotsInUse = bodies || wakes || (GustActive(b) && b.gust.burst > 0.0f);
+			// (a tile of a meadow sways and leans through its copies: they stay until it stands still)
 			const float lean2 = b.lean.x * b.lean.x + b.lean.y * b.lean.y;
 			const float vel2 = b.vel.x * b.vel.x + b.vel.y * b.vel.y;
+			const bool  leaning = b.tile >= 0 && (b.pushed || lean2 >= 1e-7f || vel2 >= 1e-6f);
+			const bool  slotsInUse = bodies || wakes || leaning || (GustActive(b) && (b.gust.burst > 0.0f || b.tile >= 0));
 			const bool  bitsFlying = b.branches && Branches::Busy(*b.branches);
 			if (!b.pushed && !slotsInUse && !bitsFlying && !GustActive(b) && lean2 < 1e-7f && vel2 < 1e-6f) {
 				Restore(b);

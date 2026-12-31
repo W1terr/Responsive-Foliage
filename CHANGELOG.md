@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2
+
+New
+- Grass Of The Cities support, both the pre-baked and the individual version: the grass bends where someone walks, the sunflowers bend and lean away like branches
+- Whiterun True Grass support
+
 ## 2.1.2
 
 Fixed

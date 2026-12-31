@@ -43,7 +43,29 @@ namespace Branches
 	// nullptr if none. a_rootRest = the root's world transform without any lean of ours.
 	// a_bits: small pieces may fall off; a_wall: ivy on a wall (each leaf lifts off the wall about its top instead of
 	// being pushed aside, which would push it into the wall); a_tree: a tree (its solid meshes are bark: the trunk stays)
-	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall = false, bool a_tree = false);
+	// a_blades: a tuft of grass: if its meshes are cards standing on the ground, each bends over from its own foot
+	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall = false, bool a_tree = false,
+		bool a_blades = false);
+
+	// Meadows: many tufts of grass and flowers merged into a few big meshes (Grass Of The Cities' pre-baked sections). They
+	// are cut into tiles, each parted like a plant of its own (grass by squares, flowers cluster by cluster)
+	struct Tile
+	{
+		RE::NiPoint3 min;  // its box, in the root's space
+		RE::NiPoint3 max;
+		bool         grass{ true };  // else a cluster of flowers
+	};
+	enum class TileState
+	{
+		kNone,     // not a meadow
+		kPending,  // being cut up in the background: ask again
+		kReady
+	};
+	TileState TilesOf(RE::NiAVObject* a_root, std::span<const Tile>& a_out);
+	PlantPtr  AttachTile(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, std::size_t a_tile);
+	// a gust, or flowers leaning away from someone: the tile's copies tilt by a_lean (sine of the angle, world) about its
+	// ground; {} = upright
+	void Sway(Plant& a_plant, const RE::NiTransform& a_rootRest, RE::NiPoint2 a_lean);
 
 	// falling bits: the plant's own small pieces (leaves, petals) knocked off by someone walking through: they fly,
 	// drift on the wind, land and shrink away after a few seconds, then grow back in their place on the plant

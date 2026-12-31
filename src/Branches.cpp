@@ -60,6 +60,7 @@ namespace Branches
 		constexpr std::uint32_t kChipVerts = 48;   // biggest piece that can become a bit
 		constexpr std::uint32_t kChipTris = 64;
 		constexpr float         kChipSize = 20.0f; // and its radius (model units)
+		constexpr std::size_t   kBladeVerts = 8;   // grass: a card has at most this many vertices
 		constexpr std::size_t   kCacheKeep = 96;   // decoded models kept after their last plant is gone
 
 		// a mesh taken for bark: by its name or texture (kYes), or a solid mesh of a tree that is bark if it holds a trunk
@@ -80,6 +81,10 @@ namespace Branches
 			Bark                      bark{ Bark::kNo };  // what the mesh was taken for (kIfTrunk: decided by its pieces)
 			bool                      woody{ false };  // a bark mesh: trunks stay, branches swing at the trunk
 			std::uint32_t             upperTrunks{ 0 };  // bark: trunk pieces above the ground (they stay too)
+			bool                      askBlades{ false };  // asked to look for grass blades (part of the cache key)
+			// grass made of cards standing on the ground: each bends over from its own foot (its bottom edge stays where
+			// it is), whatever height the ground has there
+			bool                      blades{ false };
 			std::uint64_t             check{ 0 };     // the first bytes, to notice a different model at the same address
 			std::vector<RE::NiPoint3> pos;
 			float                     zmin{ 0.0f };
@@ -108,6 +113,7 @@ namespace Branches
 				RE::NiPoint3               top;     // highest vertex: where an ivy leaf hangs on the wall
 				float                      weight{ 0.0f };
 				float                      radius{ 0.0f };
+				float                      foot{ 0.0f };    // height it bends from (blades: its lowest point, else the plant's foot)
 				bool                       fixed{ false };  // a trunk standing on the ground: never moves
 				bool                       big{ false };    // made of limbs (below), else turns as one
 				bool                       mass{ false };   // a tree's crown in one piece, cut into limbs by place: hangs on nothing
@@ -191,6 +197,8 @@ namespace Branches
 			std::array<float, 4>         w{};
 		};
 
+		struct TilePart;
+
 		struct Mesh
 		{
 			RE::NiPointer<RE::BSGeometry>   geometry;  // what we deform: the plant's mesh, or our still copy of a skinned one
@@ -222,7 +230,9 @@ namespace Branches
 			// skinned (animated) plants: the game's mesh is hidden, a copy of it is shown and deformed instead; the
 			// copy follows the plant's own bones (wind sway, Dynamic Wind) on the CPU, so it never stops swaying
 			RE::NiPointer<RE::BSGeometry> hidden;
-			Layer                         still;
+			Layer                         still;  // (or the copy of a meadow's tile)
+			const TilePart*               part{ nullptr };  // a piece of a meadow: what our copy draws in the big mesh's place
+			bool                          cut{ false };     // left out of the big mesh now
 			std::vector<Influence>        influences;  // empty: the copy stands still in the rest pose
 			std::vector<Affine>           bones;       // skin -> copy model space per bone, this frame
 			std::vector<Affine>           bonesShown;  // what the uploaded vertices used
@@ -559,20 +569,15 @@ namespace Branches
 			return std::max(std::min(a_span * 0.45f, 120.0f * a_u), a_u);
 		}
 
-		// splits the mesh into connected pieces (shared indices or the same position, so UV seams don't split a leaf),
-		// then into limbs (branches, arms of big pieces) and the small pieces that can fall off as bits
-		void FindPieces(MeshData& a_data)
+		// the connected pieces of a mesh (MeshData::piece and the pieces' vertices); gives the first vertex at the position
+		// of each one
+		std::vector<std::uint32_t> Connect(MeshData& a_data)
 		{
-			const std::uint32_t n = a_data.count;
-			const float         u = 1.0f / a_data.unit;  // sizes below are model units: in this mesh's own units
-			const auto&         idx = a_data.indices;
-			const auto&         pos = a_data.pos;
-			a_data.piece.assign(n, kNone);
-			a_data.limbOf.assign(n, kNone);
-			if (n == 0) {
-				return;
-			}
+			a_data.piece.assign(a_data.count, kNone);
 			// connected: sharing a triangle, or the same position (so UV seams don't split a leaf)
+			const std::uint32_t        n = a_data.count;
+			const auto&                idx = a_data.indices;
+			const auto&                pos = a_data.pos;
 			std::vector<std::uint32_t> parent(n);
 			std::iota(parent.begin(), parent.end(), 0u);
 			for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
@@ -605,6 +610,46 @@ namespace Branches
 					a_data.pieces[it->second].verts.push_back(i);
 				}
 			}
+			return twin;
+		}
+
+		// grass: small cards standing on the ground. True if the mesh is that; its pieces then bend over one by one
+		bool FindBlades(MeshData& a_data, const std::vector<float>& a_lowZ)
+		{
+			if (!a_data.blades) {
+				if (!a_data.askBlades) {
+					return false;
+				}
+				const float ground = a_data.zmin + std::max(0.35f * a_data.span, 6.0f / a_data.unit);
+				for (std::size_t j = 0; j < a_data.pieces.size(); ++j) {
+					if (a_data.pieces[j].verts.size() > kBladeVerts || a_lowZ[j] > ground) {
+						return false;
+					}
+				}
+				a_data.blades = true;
+			}
+			for (std::size_t j = 0; j < a_data.pieces.size(); ++j) {
+				a_data.pieces[j].foot = a_lowZ[j];
+				a_data.pieces[j].weight = 1.0f;
+			}
+			a_data.wholeLimb.assign(a_data.pieces.size(), kNone);
+			return true;
+		}
+
+		// splits the mesh into connected pieces (shared indices or the same position, so UV seams don't split a leaf),
+		// then into limbs (branches, arms of big pieces) and the small pieces that can fall off as bits
+		void FindPieces(MeshData& a_data)
+		{
+			const std::uint32_t n = a_data.count;
+			const float         u = 1.0f / a_data.unit;  // sizes below are model units: in this mesh's own units
+			const auto&         idx = a_data.indices;
+			const auto&         pos = a_data.pos;
+			a_data.piece.assign(n, kNone);
+			a_data.limbOf.assign(n, kNone);
+			if (n == 0) {
+				return;
+			}
+			const auto         twin = Connect(a_data);
 			std::vector<float> lowZ(a_data.pieces.size());
 			for (std::size_t j = 0; j < a_data.pieces.size(); ++j) {
 				auto&         piece = a_data.pieces[j];
@@ -630,7 +675,11 @@ namespace Branches
 				piece.top = pos[highest];
 				piece.radius = (hi - lo).Length() * 0.5f;
 				piece.weight = a_data.span > 1.0f ? Smooth(0.0f, 1.0f, (piece.centroid.z - a_data.zmin) / Ramp(a_data.span, u)) : 1.0f;
+				piece.foot = a_data.zmin;
 				lowZ[j] = lo.z;
+			}
+			if (FindBlades(a_data, lowZ)) {
+				return;
 			}
 
 			// the ground band: pieces starting in it stand on the ground
@@ -1017,45 +1066,23 @@ namespace Branches
 		std::unordered_map<const std::uint8_t*, std::shared_ptr<PendingData>> pendingData;
 		bool                                                                  dataPending{ false };  // the last DataOf: its model is being split
 
+		struct Layout
+		{
+			std::uint32_t             stride{ 0 };
+			std::uint32_t             posOffset{ 0 };
+			bool                      full{ false };
+			std::vector<RE::NiPoint3> pos;
+			std::size_t               indices{ SIZE_MAX };  // which index list fits
+		};
+
 		// The mesh flags can't be trusted for the layout in memory (the game stores positions as full floats even for
 		// meshes saved with half floats), so the layout is measured: the stride from the GPU buffer size, the position
 		// format by checking every vertex is a real number in the mesh's bounds and the triangles are small next to the
 		// whole. Several index lists can be offered (a skinned mesh's partitions): the one making the smallest triangles
 		// wins. Anything that doesn't fit is refused.
-		std::shared_ptr<const MeshData> DataOf(RE::BSGeometry* a_geometry, const std::uint8_t* a_raw, RE::BSGraphics::VertexDesc a_desc,
-			std::uint32_t a_count, std::uint32_t a_byteWidth, const std::vector<std::vector<std::uint16_t>>& a_indices, const RE::NiBound* a_bound,
-			Bark a_bark, const RE::NiMatrix3* a_upright = nullptr, bool a_async = false, const RE::NiTransform* a_place = nullptr)
+		bool ReadLayout(const std::uint8_t* a_raw, RE::BSGraphics::VertexDesc a_desc, std::uint32_t a_count, std::uint32_t a_byteWidth,
+			const std::vector<std::vector<std::uint16_t>>& a_indices, const RE::NiBound* a_bound, Layout& a_out)
 		{
-			dataPending = false;
-			// turned upright when the plant's up isn't the mesh's z (skinned meshes never: their bones work in mesh space)
-			const bool turn = a_upright && a_upright->entry[2][2] < 0.995f;
-			const std::uint64_t check = Checksum(a_raw, std::min<std::size_t>(a_byteWidth, static_cast<std::size_t>(a_count) * 8));
-			if (const auto it = cache.find(a_raw); it != cache.end()) {
-				if (it->second.data && it->second.data->count == a_count && it->second.data->check == check && it->second.data->bark == a_bark &&
-					it->second.data->placed == (a_place != nullptr) && it->second.data->turned == turn && (!turn || it->second.data->turn == *a_upright)) {
-					it->second.lastUse = frame;
-					return it->second.data;
-				}
-				cache.erase(it);
-			}
-			if (a_async) {
-				if (const auto it = pendingData.find(a_raw); it != pendingData.end()) {
-					const auto&    job = *it->second;
-					const MeshData& d = *job.data;
-					if (d.count == a_count && d.check == check && d.bark == a_bark && d.placed == (a_place != nullptr) && d.turned == turn && (!turn || d.turn == *a_upright)) {
-						if (!job.done.load(std::memory_order_acquire)) {
-							dataPending = true;
-							return nullptr;
-						}
-						std::shared_ptr<const MeshData> data = job.data;
-						LogMesh(*data, job.name.c_str());
-						pendingData.erase(it);
-						cache[a_raw] = { data, frame };
-						return data;
-					}
-					pendingData.erase(it);  // another model at that address now (its job ends unseen)
-				}
-			}
 			const auto          raw = RawDesc(a_desc);
 			const std::uint32_t descStride = static_cast<std::uint32_t>(raw & 0xF) * 4;
 			const std::uint32_t fullStride = a_desc.GetSize();  // counts the position as 4 floats
@@ -1089,10 +1116,8 @@ namespace Branches
 				return true;
 			};
 
-			std::uint32_t             stride = 0;
-			bool                      full = false;
-			std::vector<RE::NiPoint3> pos;
-			std::size_t               bestIndices = SIZE_MAX;
+			std::uint32_t stride = 0;
+			auto&         pos = a_out.pos;
 			for (const auto candidate : strides) {
 				for (const bool f : { true, false }) {
 					if (!read(candidate, f, pos)) {
@@ -1112,15 +1137,55 @@ namespace Branches
 						continue;
 					}
 					stride = candidate;
-					full = f;
-					bestIndices = which;
+					a_out.full = f;
+					a_out.indices = which;
 					break;
 				}
 				if (stride) {
 					break;
 				}
 			}
-			if (stride == 0) {
+			a_out.stride = stride;
+			a_out.posOffset = posOffset;
+			return stride != 0;
+		}
+
+		std::shared_ptr<const MeshData> DataOf(RE::BSGeometry* a_geometry, const std::uint8_t* a_raw, RE::BSGraphics::VertexDesc a_desc,
+			std::uint32_t a_count, std::uint32_t a_byteWidth, const std::vector<std::vector<std::uint16_t>>& a_indices, const RE::NiBound* a_bound,
+			Bark a_bark, const RE::NiMatrix3* a_upright = nullptr, bool a_async = false, const RE::NiTransform* a_place = nullptr, bool a_blades = false)
+		{
+			dataPending = false;
+			// turned upright when the plant's up isn't the mesh's z (skinned meshes never: their bones work in mesh space)
+			const bool turn = a_upright && a_upright->entry[2][2] < 0.995f;
+			const std::uint64_t check = Checksum(a_raw, std::min<std::size_t>(a_byteWidth, static_cast<std::size_t>(a_count) * 8));
+			if (const auto it = cache.find(a_raw); it != cache.end()) {
+				if (it->second.data && it->second.data->count == a_count && it->second.data->check == check && it->second.data->bark == a_bark &&
+					it->second.data->askBlades == a_blades && it->second.data->placed == (a_place != nullptr) && it->second.data->turned == turn && (!turn || it->second.data->turn == *a_upright)) {
+					it->second.lastUse = frame;
+					return it->second.data;
+				}
+				cache.erase(it);
+			}
+			if (a_async) {
+				if (const auto it = pendingData.find(a_raw); it != pendingData.end()) {
+					const auto&    job = *it->second;
+					const MeshData& d = *job.data;
+					if (d.count == a_count && d.check == check && d.bark == a_bark && d.askBlades == a_blades && d.placed == (a_place != nullptr) && d.turned == turn && (!turn || d.turn == *a_upright)) {
+						if (!job.done.load(std::memory_order_acquire)) {
+							dataPending = true;
+							return nullptr;
+						}
+						std::shared_ptr<const MeshData> data = job.data;
+						LogMesh(*data, job.name.c_str());
+						pendingData.erase(it);
+						cache[a_raw] = { data, frame };
+						return data;
+					}
+					pendingData.erase(it);  // another model at that address now (its job ends unseen)
+				}
+			}
+			Layout layout;
+			if (!ReadLayout(a_raw, a_desc, a_count, a_byteWidth, a_indices, a_bound, layout)) {
 				if (logged < 30) {
 					++logged;
 					logs::debug("branches: mesh '{}': {} vertices, buffer {} bytes: no vertex layout fits, not parted", a_geometry->name.c_str(), a_count, a_byteWidth);
@@ -1130,14 +1195,15 @@ namespace Branches
 
 			auto data = std::make_shared<MeshData>();
 			data->count = a_count;
-			data->stride = stride;
-			data->posOffset = posOffset;
-			data->full = full;
+			data->stride = layout.stride;
+			data->posOffset = layout.posOffset;
+			data->full = layout.full;
 			data->bark = a_bark;
 			data->placed = a_place != nullptr;
 			data->woody = a_bark == Bark::kYes;  // kIfTrunk: FindPieces decides
 			data->check = check;
-			data->pos = std::move(pos);
+			data->pos = std::move(layout.pos);
+			data->askBlades = a_blades;
 			if (turn) {
 				data->turned = true;
 				data->turn = *a_upright;
@@ -1194,8 +1260,8 @@ namespace Branches
 					}
 				}
 			}
-			if (bestIndices != SIZE_MAX) {
-				data->indices = a_indices[bestIndices];
+			if (layout.indices != SIZE_MAX) {
+				data->indices = a_indices[layout.indices];
 			}
 			if (a_async) {
 				auto job = std::make_shared<PendingData>();
@@ -1533,6 +1599,11 @@ namespace Branches
 		void Uninstall(Mesh& a_mesh)
 		{
 			DropLayer(a_mesh.bitsLayer);
+			if (a_mesh.part) {
+				DropLayer(a_mesh.still);  // a meadow's tile: the big mesh draws it again (PlantDeleter)
+				a_mesh.own = nullptr;
+				return;
+			}
 			if (a_mesh.hidden) {
 				// a skinned plant: our copy goes, the game's animated mesh comes back
 				DropSkin(a_mesh);
@@ -2855,6 +2926,400 @@ namespace Branches
 			}
 		}
 
+		// ---- meadows: many tufts of grass and flowers merged into a few big meshes (Grass Of The Cities' pre-baked city
+		// sections: thousands of cards, 4000 units across, on ground that goes up and down). They are cut into tiles, and
+		// a tile is parted like a plant of its own: while someone walks through it, a small copy draws its grass, and the
+		// big mesh leaves those triangles out. The big vertex buffers are never written, only a small list of indices when
+		// a tile comes or goes.
+
+		constexpr float       kTileSize = 192.0f;     // grass is cut into squares this big
+		constexpr float       kGroundCell = 64.0f;    // the ground's height is looked up in cells this big
+		constexpr float       kGrounded = 30.0f;      // grass starts at most this high above it
+		constexpr float       kClusterCell = 24.0f;   // flowers less than this apart are one plant
+		constexpr float       kFlowerHeight = 170.0f;  // a full size sunflower
+		constexpr std::size_t kMaxFieldMeshes = 32;
+
+		// the part of one big mesh that lies in a tile
+		struct TilePart
+		{
+			std::uint32_t                   shape{ 0 };
+			std::shared_ptr<const MeshData> data;
+			std::vector<std::uint8_t>       bytes;      // its vertices as they rest
+			std::vector<std::uint32_t>      triangles;  // in the big mesh
+		};
+
+		struct FieldTile
+		{
+			Tile                  info;
+			RE::NiPoint3          up{ 0.0f, 0.0f, 1.0f };  // height above the tile's ground = up . point - level (root space)
+			float                 level{ 0.0f };
+			std::vector<TilePart> parts;
+		};
+
+		// what the background needs of a big mesh, copied
+		struct FieldSource
+		{
+			std::vector<std::uint8_t>  raw;
+			std::uint32_t              count{ 0 };
+			RE::BSGraphics::VertexDesc desc{};
+			RE::NiBound                bound{};
+			RE::NiTransform            local;  // under the root
+			std::vector<std::uint16_t> indices;
+			bool                       cutOut{ false };
+			Bark                       bark{ Bark::kNo };
+		};
+
+		struct FieldWork
+		{
+			std::vector<FieldSource> sources;
+			std::vector<FieldTile>   tiles;
+			std::size_t              cards{ 0 };
+			std::size_t              clusters{ 0 };
+			float                    ms{ 0.0f };
+			std::atomic<bool>        done{ false };
+		};
+
+		struct Field
+		{
+			struct Shape
+			{
+				RE::NiPointer<RE::BSGeometry> geometry;
+				TriShape*                     shared{ nullptr };  // the game's
+				TriShape*                     own{ nullptr };     // ours while some tile is left out: the same vertices, fewer triangles
+				std::vector<std::uint16_t>    left;
+				int                           cuts{ 0 };
+			};
+			RE::NiPointer<RE::NiAVObject> root;
+			std::vector<Shape>            shapes;
+			std::shared_ptr<FieldWork>    work;  // the background never holds anything of the game's
+			std::vector<Tile>             tiles;
+			bool                          ready{ false };
+			int                           cuts{ 0 };
+			std::uint64_t                 lastUse{ 0 };
+		};
+		std::unordered_map<const RE::NiAVObject*, std::shared_ptr<Field>> fields;
+
+		std::int64_t CellKey(float a_x, float a_y, float a_size, int a_dx = 0, int a_dy = 0)
+		{
+			const auto x = static_cast<std::int64_t>(std::floor(a_x / a_size)) + a_dx;
+			const auto y = static_cast<std::int64_t>(std::floor(a_y / a_size)) + a_dy;
+			return (x << 32) ^ (y & 0xFFFFFFFF);
+		}
+
+		// some pieces of a big mesh as a mesh of their own
+		TilePart Slice(const FieldSource& a_source, std::uint32_t a_shape, const MeshData& a_whole, const std::vector<std::uint32_t>& a_pieces,
+			const std::vector<std::vector<std::uint32_t>>& a_trianglesOf, bool a_blades, float a_height)
+		{
+			TilePart part;
+			part.shape = a_shape;
+			auto data = std::make_shared<MeshData>();
+			data->stride = a_whole.stride;
+			data->posOffset = a_whole.posOffset;
+			data->full = a_whole.full;
+			// (flowers planted small bend like the full size ones: what counts as a stem or a leaf goes by the plant's height)
+			data->unit = a_whole.unit * (a_blades ? 1.0f : std::clamp(kFlowerHeight / std::max(a_height, 1.0f), 1.0f, 5.0f));
+			data->blades = a_blades;
+			data->askBlades = a_blades;
+			if (!a_blades) {
+				data->bark = a_source.bark;
+				data->woody = a_source.bark == Bark::kYes;
+			}
+			std::unordered_map<std::uint32_t, std::uint16_t> renumbered;
+			RE::NiPoint3                                     lo{ FLT_MAX, FLT_MAX, FLT_MAX };
+			RE::NiPoint3                                     hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+			for (const auto j : a_pieces) {
+				for (const auto v : a_whole.pieces[j].verts) {
+					renumbered.emplace(v, static_cast<std::uint16_t>(data->pos.size()));
+					const auto& p = a_whole.pos[v];
+					data->pos.push_back(p);
+					lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
+					hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+					const auto* const from = a_source.raw.data() + static_cast<std::size_t>(v) * a_whole.stride;
+					part.bytes.insert(part.bytes.end(), from, from + a_whole.stride);
+				}
+			}
+			for (const auto j : a_pieces) {
+				for (const auto t : a_trianglesOf[j]) {
+					part.triangles.push_back(t);
+					for (std::size_t k = 0; k < 3; ++k) {
+						data->indices.push_back(renumbered.at(a_whole.indices[static_cast<std::size_t>(t) * 3 + k]));
+					}
+				}
+			}
+			data->count = static_cast<std::uint32_t>(data->pos.size());
+			data->bound.center = (lo + hi) * 0.5f;
+			data->bound.radius = (hi - lo).Length() * 0.5f;
+			data->zmin = lo.z;
+			data->span = hi.z - lo.z;
+			FindPieces(*data);
+			part.data = std::move(data);
+			return part;
+		}
+
+		// the tile's ground: the plane through the feet of its grass (a gust tilts the grass along it)
+		void FitGround(FieldTile& a_tile, const std::vector<RE::NiPoint3>& a_feet)
+		{
+			if (a_feet.empty()) {
+				a_tile.level = a_tile.info.min.z;
+				return;
+			}
+			RE::NiPoint3 mean;
+			for (const auto& p : a_feet) {
+				mean += p;
+			}
+			mean /= static_cast<float>(a_feet.size());
+			float sxx = 0.0f;
+			float syy = 0.0f;
+			float sxy = 0.0f;
+			float sxz = 0.0f;
+			float syz = 0.0f;
+			for (const auto& p : a_feet) {
+				const auto d = p - mean;
+				sxx += d.x * d.x;
+				syy += d.y * d.y;
+				sxy += d.x * d.y;
+				sxz += d.x * d.z;
+				syz += d.y * d.z;
+			}
+			const float det = sxx * syy - sxy * sxy;
+			if (det > 0.05f * sxx * syy && det > 1.0f) {
+				a_tile.up.x = -std::clamp((sxz * syy - syz * sxy) / det, -1.5f, 1.5f);
+				a_tile.up.y = -std::clamp((syz * sxx - sxz * sxy) / det, -1.5f, 1.5f);
+			}
+			a_tile.level = a_tile.up.Dot(mean);
+		}
+
+		// the slow work, once per meadow, in the background: which pieces are grass, which are flowers, what goes in which tile
+		void SplitField(FieldWork& a_work)
+		{
+			struct Whole
+			{
+				MeshData                                data;
+				std::vector<RE::NiPoint3>               at;         // root space
+				std::vector<float>                      low;        // per piece
+				std::vector<std::vector<std::uint32_t>> triangles;  // per piece
+				bool                                    used{ false };
+				bool                                    grass{ false };
+			};
+			std::vector<Whole>                      wholes(a_work.sources.size());
+			std::unordered_map<std::int64_t, float> ground;
+			for (std::size_t s = 0; s < wholes.size(); ++s) {
+				const auto& source = a_work.sources[s];
+				auto&       whole = wholes[s];
+				auto&       data = whole.data;
+				Layout      layout;
+				const std::vector<std::vector<std::uint16_t>> lists{ source.indices };
+				if (!ReadLayout(source.raw.data(), source.desc, source.count, static_cast<std::uint32_t>(source.raw.size()), lists, &source.bound, layout) ||
+					layout.indices == SIZE_MAX) {
+					continue;
+				}
+				data.count = source.count;
+				data.stride = layout.stride;
+				data.posOffset = layout.posOffset;
+				data.full = layout.full;
+				data.pos = std::move(layout.pos);
+				data.indices = source.indices;
+				data.unit = source.local.scale;
+				Connect(data);
+				whole.used = true;
+				whole.at.resize(data.count);
+				whole.low.assign(data.pieces.size(), FLT_MAX);
+				for (std::uint32_t v = 0; v < data.count; ++v) {
+					const auto p = source.local * data.pos[v];
+					whole.at[v] = p;
+					const auto [it, added] = ground.try_emplace(CellKey(p.x, p.y, kGroundCell), p.z);
+					if (!added) {
+						it->second = std::min(it->second, p.z);
+					}
+					auto& low = whole.low[data.piece[v]];
+					low = std::min(low, p.z);
+				}
+				whole.triangles.resize(data.pieces.size());
+				for (std::uint32_t t = 0; static_cast<std::size_t>(t) * 3 + 2 < data.indices.size(); ++t) {
+					whole.triangles[data.piece[data.indices[static_cast<std::size_t>(t) * 3]]].push_back(t);
+				}
+			}
+
+			// grass: cut-out cards that start at the ground; anything else (stems, their leaves and flowers) is a plant
+			// (grass on steep banks: 67% and more of its cards; the flowers of sunflowers: 19% at most)
+			for (std::size_t s = 0; s < wholes.size(); ++s) {
+				auto& whole = wholes[s];
+				if (!whole.used || !a_work.sources[s].cutOut) {
+					continue;
+				}
+				const auto  total = whole.data.pieces.size();
+				std::size_t cards = 0;
+				std::size_t standing = 0;
+				for (std::size_t j = 0; j < total; ++j) {
+					const auto& verts = whole.data.pieces[j].verts;
+					cards += verts.size() <= kBladeVerts ? 1 : 0;
+					const auto& p = whole.at[verts.front()];
+					const auto  it = ground.find(CellKey(p.x, p.y, kGroundCell));
+					standing += it != ground.end() && whole.low[j] <= it->second + kGrounded ? 1 : 0;
+				}
+				whole.grass = cards * 100 >= total * 95 && standing * 100 >= total * 45;
+				a_work.cards += whole.grass ? total : 0;
+			}
+			if (a_work.cards == 0) {
+				return;  // no meadow
+			}
+
+			// which pieces go in which tile
+			using Pieces = std::map<std::uint32_t, std::vector<std::uint32_t>>;  // per mesh
+			std::map<std::int64_t, Pieces> squares;
+			std::map<std::int64_t, Pieces> plants;
+			// plants: small cells of the ground with something of them above, next to each other
+			std::unordered_map<std::int64_t, std::uint32_t> cellIndex;
+			std::vector<RE::NiPoint2>                       cellAt;
+			for (const auto& whole : wholes) {
+				if (!whole.used || whole.grass) {
+					continue;
+				}
+				for (const auto& p : whole.at) {
+					if (cellIndex.try_emplace(CellKey(p.x, p.y, kClusterCell), static_cast<std::uint32_t>(cellAt.size())).second) {
+						cellAt.push_back({ p.x, p.y });
+					}
+				}
+			}
+			std::vector<std::uint32_t> parent(cellAt.size());
+			std::iota(parent.begin(), parent.end(), 0u);
+			for (std::uint32_t c = 0; c < cellAt.size(); ++c) {
+				for (int dx = -1; dx <= 1; ++dx) {
+					for (int dy = -1; dy <= 1; ++dy) {
+						if (const auto it = cellIndex.find(CellKey(cellAt[c].x, cellAt[c].y, kClusterCell, dx, dy)); it != cellIndex.end()) {
+							Unite(parent, c, it->second);
+						}
+					}
+				}
+			}
+			for (std::uint32_t s = 0; s < wholes.size(); ++s) {
+				const auto& whole = wholes[s];
+				if (!whole.used) {
+					continue;
+				}
+				for (std::uint32_t j = 0; j < whole.data.pieces.size(); ++j) {
+					const auto& verts = whole.data.pieces[j].verts;
+					if (whole.grass) {
+						RE::NiPoint3 sum;
+						for (const auto v : verts) {
+							sum += whole.at[v];
+						}
+						sum /= static_cast<float>(verts.size());
+						squares[CellKey(sum.x, sum.y, kTileSize)][s].push_back(j);
+					} else {
+						const auto& p = whole.at[verts.front()];
+						plants[Find(parent, cellIndex.at(CellKey(p.x, p.y, kClusterCell)))][s].push_back(j);
+					}
+				}
+			}
+
+			const auto add = [&](const Pieces& a_pieces, bool a_grass) {
+				FieldTile tile;
+				tile.info.grass = a_grass;
+				tile.info.min = { FLT_MAX, FLT_MAX, FLT_MAX };
+				tile.info.max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+				std::vector<RE::NiPoint3> feet;
+				for (const auto& [s, pieces] : a_pieces) {
+					const auto& whole = wholes[s];
+					for (const auto j : pieces) {
+						const auto& verts = whole.data.pieces[j].verts;
+						for (const auto v : verts) {
+							const auto& p = whole.at[v];
+							auto&       lo = tile.info.min;
+							auto&       hi = tile.info.max;
+							lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
+							hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+						}
+						if (a_grass) {
+							const auto& p = whole.at[verts.front()];
+							feet.push_back({ p.x, p.y, whole.low[j] });
+						}
+					}
+				}
+				for (const auto& [s, pieces] : a_pieces) {
+					tile.parts.push_back(Slice(a_work.sources[s], s, wholes[s].data, pieces, wholes[s].triangles, a_grass, tile.info.max.z - tile.info.min.z));
+				}
+				FitGround(tile, feet);
+				a_work.tiles.push_back(std::move(tile));
+			};
+			for (const auto& [key, pieces] : squares) {
+				add(pieces, true);
+			}
+			for (const auto& [key, pieces] : plants) {
+				add(pieces, false);
+			}
+			a_work.clusters = plants.size();
+			for (auto& source : a_work.sources) {
+				source.raw = {};  // every tile has its own bytes now
+			}
+		}
+
+		// leaves a tile's triangles out of the big mesh (a_out), or puts them back
+		bool Cut(Field& a_field, const TilePart& a_part, bool a_out)
+		{
+			auto&       shape = a_field.shapes[a_part.shape];
+			const auto& all = a_field.work->sources[a_part.shape].indices;
+			auto&       runtime = shape.geometry->GetGeometryRuntimeData();
+			if (a_out && runtime.rendererData != shape.shared && runtime.rendererData != shape.own) {
+				return false;  // something else changed the mesh
+			}
+			const auto mark = [&](bool a_gone) {
+				for (const auto t : a_part.triangles) {
+					for (std::size_t k = 0; k < 3; ++k) {
+						const auto i = static_cast<std::size_t>(t) * 3 + k;
+						shape.left[i] = a_gone ? std::uint16_t{ 0 } : all[i];  // a triangle without area: nothing drawn
+					}
+				}
+			};
+			if (!a_out && shape.cuts <= 1) {
+				// all of it is back: the game's own mesh data too
+				if (runtime.rendererData == shape.own) {
+					runtime.rendererData = shape.shared;
+				}
+				if (shape.own) {
+					shape.own->rawVertexData = nullptr;  // the game's CPU copies aren't ours to keep pointing at
+					shape.own->rawIndexData = nullptr;
+					Retire(nullptr, shape.own);
+				}
+				shape.own = nullptr;
+				shape.left = {};
+				shape.cuts = 0;
+				--a_field.cuts;
+				return true;
+			}
+			if (shape.cuts == 0) {
+				shape.left = all;
+			}
+			mark(a_out);
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = static_cast<UINT>(shape.left.size() * sizeof(std::uint16_t));
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+			auto* const buffer = Create(desc, shape.left.data());
+			if (!buffer && a_out) {
+				mark(false);
+				return false;
+			}
+			if (!shape.own) {
+				shape.own = static_cast<TriShape*>(RE::malloc(sizeof(TriShape)));
+				std::memcpy(shape.own, shape.shared, sizeof(TriShape));
+				shape.own->refCount = 1;
+				shape.own->indexBuffer = nullptr;
+				D3D(shape.own->vertexBuffer)->AddRef();
+			}
+			if (buffer) {
+				auto* const old = D3D(shape.own->indexBuffer);
+				shape.own->indexBuffer = reinterpret_cast<REX::W32::ID3D11Buffer*>(buffer);
+				if (old) {
+					Retire(old, nullptr);
+				}
+			}
+			runtime.rendererData = shape.own;
+			shape.cuts += a_out ? 1 : -1;
+			a_field.cuts += a_out ? 1 : -1;
+			return true;
+		}
+
 		// the copy that draws the bits: the same mesh, every vertex folded away but the flying pieces
 		bool MakeBitsLayer(Mesh& a_mesh, RE::NiNode* a_root)
 		{
@@ -2894,6 +3359,8 @@ namespace Branches
 		std::vector<Bend>         targets;  // per limb: where the bodies push it now
 		bool                      settling{ false };
 		bool                      wall{ false };  // ivy on a wall: leaves lift off it about their top
+		std::shared_ptr<Field>    field;          // a tile of a meadow (tile = its index), else none
+		std::size_t               tile{ 0 };
 		std::vector<float>        lastKey;
 		float                     sinceUpload{ 1.0f };  // seconds since its buffers were last replaced
 	};
@@ -2904,13 +3371,16 @@ namespace Branches
 			return;
 		}
 		for (auto& mesh : a_plant->meshes) {
+			if (mesh.cut) {
+				Cut(*a_plant->field, *mesh.part, false);
+			}
 			Uninstall(mesh);
 		}
 		--attached;
 		delete a_plant;
 	}
 
-	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall, bool a_tree)
+	PlantPtr Attach(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, bool a_bits, bool a_wall, bool a_tree, bool a_blades)
 	{
 		auto* const root = a_root ? a_root->AsNode() : nullptr;
 		if (!root || !Device()) {
@@ -3025,7 +3495,7 @@ namespace Branches
 						}
 					}
 					mesh.data = DataOf(geometry, tri->rawVertexData, tri->vertexDesc, count, mesh.desc.ByteWidth, indices, &geometry->GetModelData().modelBound,
-						Woody(geometry, a_tree), &mesh.local.rotate, true, a_tree ? &mesh.local : nullptr);
+						Woody(geometry, a_tree), &mesh.local.rotate, true, a_tree ? &mesh.local : nullptr, a_blades);
 					if (!mesh.data && dataPending) {
 						waiting = true;
 						continue;
@@ -3121,6 +3591,230 @@ namespace Branches
 			logs::debug("branches: plant '{}': {}", a_root->name.c_str(), meshes);
 		}
 		return plant;
+	}
+
+	TileState TilesOf(RE::NiAVObject* a_root, std::span<const Tile>& a_out)
+	{
+		a_out = {};
+		if (!a_root) {
+			return TileState::kNone;
+		}
+		if (const auto it = fields.find(a_root); it != fields.end()) {
+			auto& field = *it->second;
+			field.lastUse = frame;
+			if (!field.work) {
+				return TileState::kNone;
+			}
+			if (!field.ready) {
+				if (!field.work->done.load(std::memory_order_acquire)) {
+					return TileState::kPending;
+				}
+				field.ready = true;
+				for (const auto& tile : field.work->tiles) {
+					field.tiles.push_back(tile.info);
+				}
+				logs::debug("meadow '{}': {} meshes, {} grass cards in {} tiles, {} other plants ({:.0f} ms in the background)", a_root->name.c_str(),
+					field.shapes.size(), field.work->cards, field.tiles.size() - field.work->clusters, field.work->clusters, field.work->ms);
+			}
+			a_out = field.tiles;
+			return field.tiles.empty() ? TileState::kNone : TileState::kReady;
+		}
+
+		auto field = std::make_shared<Field>();
+		field->root = RE::NiPointer<RE::NiAVObject>(a_root);
+		field->lastUse = frame;
+		auto work = std::make_shared<FieldWork>();
+		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) {
+			auto&       runtime = a_geometry->GetGeometryRuntimeData();
+			auto* const property = runtime.shaderProperty.get();
+			auto* const tri = runtime.rendererData;
+			if (field->shapes.size() >= kMaxFieldMeshes || a_geometry->GetFlags().any(RE::NiAVObject::Flag::kHidden) ||
+				a_geometry->GetType() != RE::BSGeometry::Type::kTriShape || runtime.skinInstance || !property ||
+				!property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim) || !tri || !tri->vertexBuffer || !tri->indexBuffer ||
+				!tri->rawVertexData || !tri->rawIndexData || tri->vertexDesc.HasFlag(Vertex::VF_SKINNED) || FarLevel(a_geometry, a_root)) {
+				return RE::BSVisit::BSVisitControl::kContinue;  // stays as it is
+			}
+			const auto& shape = static_cast<RE::BSTriShape*>(a_geometry)->GetTrishapeRuntimeData();
+			FieldSource source;
+			source.count = shape.vertexCount;
+			const std::uint32_t indexCount = shape.triangleCount * 3u;
+			D3D11_BUFFER_DESC   vertexDesc{};
+			D3D11_BUFFER_DESC   indexDesc{};
+			D3D(tri->vertexBuffer)->GetDesc(&vertexDesc);
+			D3D(tri->indexBuffer)->GetDesc(&indexDesc);
+			if (source.count == 0 || indexCount < 3 || indexDesc.ByteWidth < indexCount * 2u || !UnderRoot(a_geometry, a_root, source.local) ||
+				source.local.rotate.entry[2][2] < 0.995f || source.local.scale < 1e-3f) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			source.indices.assign(tri->rawIndexData, tri->rawIndexData + indexCount);
+			if (std::ranges::any_of(source.indices, [&](std::uint16_t a_i) { return a_i >= source.count; })) {
+				return RE::BSVisit::BSVisitControl::kContinue;
+			}
+			const std::size_t stride = vertexDesc.ByteWidth / source.count;
+			source.raw.assign(tri->rawVertexData, tri->rawVertexData + stride * source.count);
+			source.desc = tri->vertexDesc;
+			source.bound = a_geometry->GetModelData().modelBound;
+			source.cutOut = runtime.alphaProperty && runtime.alphaProperty->GetAlphaTesting();
+			source.bark = Woody(a_geometry);
+			Field::Shape ours;
+			ours.geometry = RE::NiPointer<RE::BSGeometry>(a_geometry);
+			ours.shared = tri;
+			field->shapes.push_back(std::move(ours));
+			work->sources.push_back(std::move(source));
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+		const bool any = !field->shapes.empty();
+		if (any) {
+			field->work = work;
+		}
+		fields[a_root] = std::move(field);
+		if (!any) {
+			return TileState::kNone;
+		}
+		Background().Post([work] {
+			const auto started = std::chrono::steady_clock::now();
+			SplitField(*work);
+			work->ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
+			work->done.store(true, std::memory_order_release);
+		});
+		return TileState::kPending;
+	}
+
+	PlantPtr AttachTile(RE::NiAVObject* a_root, const RE::NiTransform& a_rootRest, std::size_t a_tile)
+	{
+		attachWaiting = false;
+		auto* const root = a_root ? a_root->AsNode() : nullptr;
+		const auto  found = fields.find(a_root);
+		if (!root || !Device() || found == fields.end() || !found->second->ready || a_tile >= found->second->tiles.size()) {
+			return nullptr;
+		}
+		const auto  field = found->second;
+		const auto& tile = field->work->tiles[a_tile];
+		field->lastUse = frame;
+		if (!tile.info.grass) {
+			// how the leaves and flowers hang on their stems: worked out in the background once
+			DrainLinks();
+			std::vector<Mesh> probe;
+			for (const auto& part : tile.parts) {
+				Mesh light;
+				light.data = part.data;
+				light.frame = field->work->sources[part.shape].local;
+				probe.push_back(std::move(light));
+			}
+			if (!FindLink(probe)) {
+				StartLink(std::move(probe));
+				attachWaiting = true;
+				return nullptr;
+			}
+		}
+
+		PlantPtr plant(new Plant);
+		++attached;  // the deleter takes it back
+		plant->root = RE::NiPointer<RE::NiNode>(root);
+		plant->field = field;
+		plant->tile = a_tile;
+		plant->meshes.reserve(tile.parts.size());
+		for (const auto& part : tile.parts) {
+			const auto& shape = field->shapes[part.shape];
+			const auto& data = *part.data;
+			auto&       mesh = plant->meshes.emplace_back();
+			mesh.part = &part;
+			mesh.data = part.data;
+			mesh.local = field->work->sources[part.shape].local;
+			mesh.frame = mesh.local;
+			mesh.bytes = part.bytes;
+			mesh.desc.ByteWidth = static_cast<UINT>(part.bytes.size());
+			mesh.desc.Usage = D3D11_USAGE_DEFAULT;
+			mesh.desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+			D3D11_BUFFER_DESC indexDesc{};
+			indexDesc.ByteWidth = static_cast<UINT>(data.indices.size() * sizeof(std::uint16_t));
+			indexDesc.Usage = D3D11_USAGE_DEFAULT;
+			indexDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+			auto* const index = Create(indexDesc, data.indices.data());
+			if (!index) {
+				return nullptr;
+			}
+			const bool made = MakeLayer(mesh.still, root, shape.geometry.get(), shape.shared, mesh.local, shape.shared->vertexDesc,
+				reinterpret_cast<REX::W32::ID3D11Buffer*>(index), data.count, static_cast<std::uint32_t>(part.triangles.size()), nullptr, data.bound,
+				mesh.desc, mesh.bytes, data.indices);
+			index->Release();  // the copy holds it
+			if (!made) {
+				return nullptr;
+			}
+			mesh.geometry = mesh.still.node;
+			mesh.geometry->previousWorld = mesh.geometry->world;  // it didn't move: it stood there in the big mesh
+			mesh.own = mesh.still.tri;
+			mesh.installed = true;
+			mesh.oldBound = data.bound;
+			const auto rest = Compose(a_rootRest, mesh.frame);
+			mesh.toModel = rest.rotate.Transpose();
+			mesh.origin = rest.translate;
+			mesh.invScale = rest.scale > 1e-4f ? 1.0f / rest.scale : 1.0f;
+		}
+		// all copies are there: the big meshes leave their part out
+		for (auto& mesh : plant->meshes) {
+			mesh.cut = Cut(*field, *mesh.part, true);
+			if (!mesh.cut) {
+				return nullptr;
+			}
+		}
+		if (tile.info.grass) {
+			for (auto& mesh : plant->meshes) {
+				mesh.fromRoot = mesh.frame.Invert();
+				mesh.follow.assign(mesh.data->pieces.size(), -1);
+				mesh.shape = mesh.data->pos;
+			}
+		} else {
+			Link(plant->meshes, plant->limbs);
+		}
+		plant->bends.assign(plant->limbs.size(), {});
+		plant->targets.assign(plant->limbs.size(), {});
+		return plant;
+	}
+
+	void Sway(Plant& a_plant, const RE::NiTransform& a_rootRest, RE::NiPoint2 a_lean)
+	{
+		if (!a_plant.field) {
+			return;
+		}
+		// every point moves along the lean by its height above the tile's ground: a transform of the copies, so the game
+		// knows how they move
+		const auto&     tile = a_plant.field->work->tiles[a_plant.tile];
+		const auto      lean = a_rootRest.rotate.Transpose() * RE::NiPoint3{ a_lean.x, a_lean.y, 0.0f };
+		RE::NiTransform sway;
+		const float     l[3]{ lean.x, lean.y, lean.z };
+		const float     up[3]{ tile.up.x, tile.up.y, tile.up.z };
+		for (int r = 0; r < 3; ++r) {
+			for (int c = 0; c < 3; ++c) {
+				sway.rotate.entry[r][c] = (r == c ? 1.0f : 0.0f) + l[r] * up[c];
+			}
+		}
+		sway.translate = lean * -tile.level;
+		sway.scale = 1.0f;
+		RE::NiUpdateData update;
+		update.time = 0.0f;
+		update.flags = RE::NiUpdateData::Flag::kDisableCollision;
+		for (auto& mesh : a_plant.meshes) {
+			auto* const node = mesh.geometry.get();
+			auto* const parent = node ? node->parent : nullptr;
+			if (!parent) {
+				continue;
+			}
+			auto local = Compose(sway, mesh.local);
+			if (parent != a_plant.root.get()) {
+				RE::NiTransform above;
+				if (!UnderRoot(parent, a_plant.root.get(), above)) {
+					continue;
+				}
+				local = Compose(above.Invert(), local);
+			}
+			node->local = local;
+			node->UpdateWorldData(&update);
+			node->UpdateWorldBound();
+			auto sphere = node->worldBound;
+			sphere.radius *= 1.15f;
+			Contain(node, sphere);
+		}
 	}
 
 	void Deform(Plant& a_plant, std::span<const Contact> a_contacts, float a_strength, float a_width, const BitTuning& a_bits, float a_frameDt)
@@ -3462,7 +4156,7 @@ namespace Branches
 				float        sn = 0.0f;
 				float        cs = 1.0f;
 				RE::NiPoint2 tilt{};
-				if (bend(push(m, piece.centroid, piece.weight * a_strength), piece.centroid.z - data.zmin, dir, sn, cs)) {
+				if (bend(push(m, piece.centroid, piece.weight * a_strength), piece.centroid.z - piece.foot, dir, sn, cs)) {
 					tilt = dir * std::asin(sn);
 				}
 				if (const float gust = gusts[m].angle * gustAt(m, piece.centroid.z) * piece.weight; gust > 1e-5f) {
@@ -3615,6 +4309,29 @@ namespace Branches
 				if (loc.empty() && !anyBend && !mesh.tilting) {
 					mesh.shape = data.pos;
 					mesh.bentNow = false;
+				} else if (data.blades) {
+					// grass: every card bends over from its own bottom edge, which stays on the ground
+					for (std::size_t j = 0; j < data.pieces.size(); ++j) {
+						const auto& piece = data.pieces[j];
+						const auto  t = j < mesh.tilt.size() ? mesh.tilt[j] : RE::NiPoint2{};
+						const float angle = std::sqrt(t.x * t.x + t.y * t.y);
+						if (angle < 1e-5f) {
+							for (const auto v : piece.verts) {
+								mesh.shape[v] = data.pos[v];
+							}
+							continue;
+						}
+						float sn;
+						float cs;
+						SinCos(angle, sn, cs);
+						const auto over = t * (sn / angle);
+						for (const auto v : piece.verts) {
+							const auto& p = data.pos[v];
+							const float h = p.z - piece.foot;
+							mesh.shape[v] = { p.x + over.x * h, p.y + over.y * h, piece.foot + cs * h };
+						}
+					}
+					mesh.bentNow = true;
 				} else {
 					static std::vector<Turn> turns;  // kept between frames: no allocation per mesh per frame
 					turns.assign(data.pieces.size(), Turn{});
@@ -4015,6 +4732,10 @@ namespace Branches
 	{
 		++frame;
 		DrainLinks();
+		if (frame % 120 == 0) {
+			// meadows nobody asked for in a while: their cell is gone or far away
+			std::erase_if(fields, [](const auto& a_e) { return a_e.second->cuts == 0 && frame - a_e.second->lastUse > 900; });
+		}
 		for (auto it = retired.begin(); it != retired.end();) {
 			if (--it->frames <= 0) {
 				Free(*it);
